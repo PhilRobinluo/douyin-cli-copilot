@@ -18,7 +18,9 @@ SCRIPTS_DIR = REPO_ROOT / "scripts"
 if str(SCRIPTS_DIR) not in sys.path:
     sys.path.insert(0, str(SCRIPTS_DIR))
 
+import account_radar
 import avatar_studio
+import card_studio
 import comment_guard
 import doctor
 import dy_common
@@ -111,9 +113,9 @@ class TestDyCommon(unittest.TestCase):
 
 
 class TestSecurityAndWorkflows(unittest.TestCase):
-    def test_doctor_demo_lists_all_7_combos(self) -> None:
+    def test_doctor_demo_lists_all_8_combos(self) -> None:
         rep = doctor.run_doctor(argparse.Namespace(demo=True, check_update=False, json=True))
-        self.assertEqual(len(rep["combos"]), 7)
+        self.assertEqual(len(rep["combos"]), 8)
         self.assertTrue(all(c["status"] == "READY" for c in rep["combos"]))
 
     def test_comment_guard_defense_in_depth(self) -> None:
@@ -332,10 +334,95 @@ class TestSecurityAndWorkflows(unittest.TestCase):
                 else:
                     os.environ["DOUYIN_COPILOT_STATE_DIR"] = old_state
 
+    def test_account_radar_series_lift_and_boundary(self) -> None:
+        # Must reject sec_uid / profile URLs cleanly in live mode
+        with self.assertRaises(dy_common.DouyinCLIError):
+            account_radar.run_account_radar(
+                argparse.Namespace(
+                    account="https://v.douyin.com/fakeUserLink/",
+                    pages=2,
+                    export_brief="",
+                    anonymize=False,
+                    json=True,
+                    demo=False,
+                )
+            )
+        with tempfile.TemporaryDirectory() as tmp:
+            brief = Path(tmp) / "peer.md"
+            rep = account_radar.run_account_radar(
+                argparse.Namespace(
+                    account="",
+                    pages=3,
+                    export_brief=str(brief),
+                    anonymize=True,
+                    json=True,
+                    demo=True,
+                )
+            )
+            self.assertEqual(rep["sample_count"], 6)
+            self.assertTrue(len(rep["warnings"]) >= 1)  # multiple candidates warning
+            self.assertTrue(len(rep["series_analysis"]["series"]) >= 1)
+            top_s = rep["series_analysis"]["series"][0]
+            self.assertGreater(top_s["lift_vs_non_series"], 3.0)
+            self.assertTrue(brief.is_file())
+
+    def test_card_studio_zero_dep_svg_and_html(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            for style in ("checkup", "receipt", "creator"):
+                out_prefix = str(Path(tmp) / f"card-{style}")
+                res = card_studio.run_card_studio(
+                    argparse.Namespace(
+                        style=style,
+                        tone="sharp" if style == "receipt" else "warm",
+                        name="测试账号",
+                        from_json="",
+                        out=out_prefix,
+                        png=False,
+                        json=True,
+                        demo=True,
+                    )
+                )
+                self.assertTrue(Path(res["svg_path"]).is_file())
+                self.assertTrue(Path(res["html_path"]).is_file())
+                svg_content = Path(res["svg_path"]).read_text(encoding="utf-8")
+                self.assertIn("<svg ", svg_content)
+                self.assertIn("Douyin CLI Copilot", svg_content)
+
+    def test_mirror_encrypted_search_and_tz_offsets(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tz_file = Path(tmp) / "tz.json"
+            tz_file.write_text(json.dumps([["2099-12-31", 8]]), encoding="utf-8")
+            rep = mirror_digest.run_mirror_digest(
+                argparse.Namespace(
+                    mode="mirror",
+                    history_limit=20,
+                    digest_topics=3,
+                    topics="",
+                    tz_offsets=str(tz_file),
+                    out="",
+                    no_cache=True,
+                    anonymize=True,
+                    json=True,
+                    demo=True,
+                )
+            )
+            m = rep["mirror"]
+            self.assertEqual(m["encrypted_search_count"], 4)
+            self.assertEqual(m["recent_search_words"], [])
+            self.assertIn("hour_distribution", m)
+            self.assertIn("late_night_nights", m)
+
+    def test_check_update_and_transcript_url_strip(self) -> None:
+        cleaned = dy_common.strip_transcript_urls("你好世界 https://example.invalid/frame1.jpg 这是干货")
+        self.assertEqual(cleaned, "你好世界 这是干货")
+        upd = feedback_loop.cmd_check_update(argparse.Namespace(demo=True, force=False, disable=False, json=True))
+        self.assertEqual(upd["status"], "up_to_date")
+
     def test_unified_dy_dispatcher_end_to_end(self) -> None:
         dy_script = str(SCRIPTS_DIR / "dy.py")
         commands = [
             ["doctor", "--demo"],
+            ["account", "--demo"],
             ["radar", "--demo"],
             ["radar", "--demo", "--media-type", "image-text"],
             ["autopsy", "--demo"],
@@ -347,6 +434,7 @@ class TestSecurityAndWorkflows(unittest.TestCase):
             ["avatar", "status", "--demo"],
             ["avatar", "draft-persona", "--demo"],
             ["avatar", "agent-check", "--demo"],
+            ["check-update", "--demo"],
             ["check-star", "--demo"],
             ["issue", "--demo"],
         ]

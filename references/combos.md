@@ -119,3 +119,30 @@ python3 scripts/dy.py avatar draft-persona --demo
 python3 scripts/dy.py avatar agent-check --demo
 python3 scripts/dy.py avatar agent-check --zip ./dist/my-agent.zip --biz-id format
 ```
+
+---
+
+## 组合 8：同行对标账号深度运营拆解（`scripts/account_radar.py` / `dy.py account`）
+
+- **严格官方边界**：纯官方 CLI 链路（`search users` + `search all` + 批量 `video get`），零爬虫绕签；显式声明口径为「公开高赞搜索样本中位数」，并拒绝主页链接/`sec_uid` 误用。
+- **核心算法**：
+  1. `OpenUserId` 多数票聚焦主号，存在多个同名号时自动输出 `profile_candidates` 与告警；
+  2. **系列 vs 非系列起量对比**：自动识别 `【系列】` 与高频 `#标签`，分别算点赞/收藏中位数与相对倍率；
+  3. 头部 10 条标题句式公式分类 + 发布间隔中位数 + 一键导出反抄袭对标蓝图（`--export-brief`）。
+
+```bash
+python3 scripts/dy.py account --demo --anonymize
+python3 scripts/dy.py account --account "<博主准确昵称>" --pages 3 --export-brief outputs/peer-brief.md
+```
+
+---
+
+## 零依赖 1080×1440 社交分享卡工坊（`scripts/card_studio.py` / `dy.py card`）
+
+- 纯 Python 3 标准库直出 1080×1440 矢量 SVG + 独立 HTML（无需安装 Playwright / Chromium），提供 3 套模板：`checkup`（抖音算法确诊单）、`receipt`（深夜算法小票）、`creator`（创作者四象限战报）；如本机已装 Chrome/Edge，可加 `--png` 顺手导出高清 PNG。
+
+```bash
+python3 scripts/dy.py card --style checkup --tone warm --demo --out outputs/my-checkup
+python3 scripts/dy.py card --style receipt --tone sharp --demo --out outputs/my-receipt
+python3 scripts/dy.py card --style creator --demo --out outputs/my-creator
+```

@@ -36,9 +36,10 @@ jobs:
       - name: Run zero-dependency unittest suite
         run: python -m unittest discover -s tests -v
 
-      - name: Verify all 7 workflows + doctor via unified dy.py (--demo)
+      - name: Verify all 8 workflows + doctor + cards via unified dy.py (--demo)
         run: |
           python scripts/dy.py doctor --demo --json
+          python scripts/dy.py account --demo --anonymize
           python scripts/dy.py radar --demo --anonymize
           python scripts/dy.py radar --demo --media-type image-text
           python scripts/dy.py autopsy --demo --anonymize
@@ -50,6 +51,9 @@ jobs:
           python scripts/dy.py avatar status --demo
           python scripts/dy.py avatar draft-persona --demo
           python scripts/dy.py avatar agent-check --demo
+          python scripts/dy.py card --style checkup --demo --out outputs/ci-checkup
+          python scripts/dy.py card --style creator --demo --out outputs/ci-creator
+          python scripts/dy.py check-update --demo --json
           python scripts/dy.py check-star --demo --json
           python scripts/dy.py issue --demo --json
 

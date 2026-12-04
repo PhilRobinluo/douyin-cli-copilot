@@ -15,7 +15,7 @@ from dy_common import (
     DouyinCLIError,
     clean_one_line,
     extract_video_id,
-    fetch_video_text,
+    fetch_video_text_detail,
     format_num,
     format_pct,
     format_ts,
@@ -26,6 +26,7 @@ from dy_common import (
     run_cli,
     safe_ratio,
     scrub_mentions,
+    strip_transcript_urls,
     unwrap_response,
     wrap_untrusted_data,
 )
@@ -152,6 +153,9 @@ def run_autopsy(args: argparse.Namespace) -> Dict[str, Any]:
             raw_pack = demo["video_packs"][vid]
         video = normalize_pack_item(raw_pack)
         vtext = str((demo.get("video_texts") or {}).get(vid, "")).strip()
+        transcript_status = "ok" if vtext else "missing"
+        transcript_reason = "" if vtext else "Demo 样本无文稿"
+        transcript_clean_chars = len(strip_transcript_urls(vtext))
         comments = list((demo.get("comments_by_video") or {}).get(vid, []))[: args.comments]
         user_rec = (demo.get("users_lookup") or {}).get(video["author_name"])
         followers = int(user_rec["follower_count"]) if isinstance(user_rec, dict) and "follower_count" in user_rec else None
@@ -159,7 +163,7 @@ def run_autopsy(args: argparse.Namespace) -> Dict[str, Any]:
         if not args.input:
             raise DouyinCLIError("Missing --input. Provide a Douyin URL, share text, or numeric video ID (or pass --demo).")
         vid = extract_video_id(args.input, allow_network=True)
-        payload = run_cli(["video", "get", "--video-id", vid])
+        payload = run_cli(["video", "get", "--video-id", vid], retry_readonly=True)
         data, _ = unwrap_response(payload)
         video_info = data.get("VideoInfo") or {}
         raw_pack = video_info.get(vid) or (next(iter(video_info.values())) if video_info else None)
@@ -169,11 +173,11 @@ def run_autopsy(args: argparse.Namespace) -> Dict[str, Any]:
         video = normalize_pack_item(raw_pack)
 
         # Parallelize the 3 independent read-only lookups (cuts ~22s -> ~6-8s)
-        def _safe_text() -> str:
+        def _safe_text() -> Dict[str, Any]:
             try:
-                return fetch_video_text(vid, use_cache=use_cache)
-            except DouyinCLIError:
-                return ""
+                return fetch_video_text_detail(vid, use_cache=use_cache)
+            except DouyinCLIError as exc:
+                return {"text": "", "status": "missing", "clean_char_count": 0, "reason": str(exc)}
 
         def _safe_comments() -> List[Dict[str, Any]]:
             if args.comments <= 0:
@@ -187,7 +191,11 @@ def run_autopsy(args: argparse.Namespace) -> Dict[str, Any]:
             f_text = pool.submit(_safe_text)
             f_cmts = pool.submit(_safe_comments)
             f_fans = pool.submit(lookup_author_followers, video["author_name"], use_cache)
-            vtext = f_text.result()
+            tdet = f_text.result()
+            vtext = str(tdet.get("text") or "")
+            transcript_status = str(tdet.get("status") or ("ok" if vtext else "missing"))
+            transcript_reason = str(tdet.get("reason") or "")
+            transcript_clean_chars = int(tdet.get("clean_char_count") or len(strip_transcript_urls(vtext)))
             comments = f_cmts.result()
             followers = f_fans.result()
 
@@ -238,6 +246,9 @@ def run_autopsy(args: argparse.Namespace) -> Dict[str, Any]:
             "share_like_ratio": round(safe_ratio(share, digg), 3),
         },
         "diagnosis": _diagnose_viral_mechanism(digg, collect, comment_cnt, share, like_fan),
+        "transcript_status": transcript_status,
+        "transcript_reason": transcript_reason,
+        "transcript_clean_chars": transcript_clean_chars,
         "high_quality_text": vtext,
         "comments_sampled": len(comments),
         "top_comments": top_comments,

@@ -361,16 +361,32 @@ def run_publish_prep(args: argparse.Namespace) -> Dict[str, Any]:
     download_type = 1 if getattr(args, "download", "allow") == "disallow" else 0
 
     video_info: Dict[str, Any] = {"path": args.video or "(demo-sample.mp4)", "exists": False, "size_mb": None}
+    upload_speed_kbps = float(getattr(args, "upload_speed_kbps", 0) or 0)
     if args.demo and not args.video:
         video_info = {"path": "./outputs/demo-preview.mp4", "exists": True, "size_mb": 24.5, "simulated": True}
     elif args.video:
         vp = Path(args.video).expanduser()
         if vp.is_file():
-            size_mb = round(vp.stat().st_size / (1024 * 1024), 2)
-            video_info = {"path": str(vp), "exists": True, "size_mb": size_mb}
-            if size_mb > 80:
+            size_bytes = vp.stat().st_size
+            size_mb = round(size_bytes / (1024 * 1024), 2)
+            min_safe_kbps = round((size_bytes / 1024.0) / 100.0, 1)  # leave 20s margin inside hardcoded 120s timeout
+            video_info = {
+                "path": str(vp),
+                "exists": True,
+                "size_mb": size_mb,
+                "min_safe_upload_kbps": min_safe_kbps,
+            }
+            if upload_speed_kbps > 0:
+                est_sec = round((size_bytes / 1024.0) / upload_speed_kbps, 1)
+                video_info["estimated_upload_sec"] = est_sec
+                if est_sec > 105:
+                    max_safe_mb = round((upload_speed_kbps * 100.0) / 1024.0, 1)
+                    warnings.append(
+                        f"按当前上行 {upload_speed_kbps:.0f} KB/s 估算上传需 {est_sec}s，极易触发官方 120 秒硬超时！建议先压缩至 <= {max_safe_mb} MB 或切换更高速上行网络。"
+                    )
+            elif size_mb > 80:
                 warnings.append(
-                    f"视频体积 {size_mb} MB 较大：官方 CLI 上传存在 120 秒超时限制，建议先用 ffmpeg 压缩至 30–60 MB 后再上传。"
+                    f"视频体积 {size_mb} MB 较大（120 秒超时内稳妥上传需上行 >= {min_safe_kbps} KB/s）：建议先用 ffmpeg 压缩至 30–60 MB 后再上传。"
                 )
         else:
             warnings.append(f"本地视频文件不存在：{args.video}")
@@ -538,6 +554,7 @@ def main() -> None:
     p_pub.add_argument("--cover", default="", help="Optional local custom cover image path")
     p_pub.add_argument("--title", default="", help="Confirmed video title text (up to 1000 chars)")
     p_pub.add_argument("--cover-tsp", type=float, default=None, help="Optional cover frame timestamp in seconds")
+    p_pub.add_argument("--upload-speed-kbps", type=float, default=0.0, help="Optional measured uplink speed (KB/s) to estimate 120s timeout risk")
     p_pub.add_argument("--publish-way", choices=["video", "slides"], default="video", help="Normal video or slides publish")
     p_pub.add_argument("--download", choices=["allow", "disallow"], default="allow", help="Allow viewers to download video")
     p_pub.add_argument(

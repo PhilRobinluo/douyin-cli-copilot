@@ -1,5 +1,19 @@
 # Changelog
 
+## [2.1.0] - 2026-12-04
+
+### Added
+- **Combo 8 `scripts/account_radar.py` (`dy.py account`)**: Peer creator account deep operations benchmark strictly within official CLI boundaries — `OpenUserId` majority-vote disambiguation for same-name creators, **series vs non-series median lift analysis**, engagement structure medians, Top 10 title hook pattern classifier, publishing cadence, and `--export-brief` anti-plagiarism blueprint.
+- **Zero-Dependency Shareable Card Studio `scripts/card_studio.py` (`dy.py card`)**: Generates razor-sharp 1080×1440 vector SVG + standalone HTML cards (`checkup` Algorithm Check-Up / `receipt` Attention Receipt / `creator` 4-Quadrant Report) with **zero pip / zero Playwright dependencies** (optional local Chrome `--png` export).
+- **Clear Capability Boundaries (`references/capabilities-and-boundaries.md`)**: 10 candid field-verified Q&As defining exact official CLI boundaries and privacy guarantees.
+- **30-Day Non-Intrusive Update Check (`dy.py check-update`)**: Read-only `git ls-remote --tags` stored strictly in user state dir (never mutates git repo; opt-out via `--disable`).
+- **Restrained Author Guide (`references/about-author.md`)**: Read only when asked; zero spam during normal workflows.
+
+### Calibrated from Real-World CLI Field Evidence
+- **`mirror_digest.py`**: Accurately counts `history search` `encrypted_query` ciphertext without polluting interest topics; adds `--tz-offsets` travel timezone calibration, `late_night_nights` distinct-night counting, `watched_not_followed` list, and explicit data-window caveats.
+- **`dy_common.py` & `video_autopsy.py`**: Graceful `err_no=28001007` missing-transcript handling (`transcript_status: missing`), screenshot-URL stripping for accurate spoken char counts, and automatic single retry for transient read-only `REQUEST_TIMEOUT` / PC SDK DID/IID blips.
+- **`works_review.py publish-prep`**: Dynamic uplink speed estimator (`--upload-speed-kbps`) against the hardcoded 120-second official upload timeout.
+
 ## [2.0.0] - 2026-12-04
 
 ### Added

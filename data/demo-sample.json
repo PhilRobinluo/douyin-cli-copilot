@@ -596,11 +596,68 @@
     }
   ],
   "history_search": [
-    { "word": "AI工作流 自动化", "time": 1796305000 },
-    { "word": "抖音命令行工具", "time": 1796295000 },
-    { "word": "低粉爆款 拆解", "time": 1796250000 },
-    { "word": "Python 零依赖脚本", "time": 1796210000 }
+    { "encrypted_query": "enc_q_01a9f8b2c3", "time": 1796305000 },
+    { "encrypted_query": "enc_q_02d4e7f1a8", "time": 1796295000 },
+    { "encrypted_query": "enc_q_03c5b8a2e9", "time": 1796250000 },
+    { "encrypted_query": "enc_q_04f1e2d3c4", "time": 1796210000 }
   ],
+  "peer_account_demo": {
+    "query": "山间效率局",
+    "candidates": [
+      { "nickname": "山间效率局", "follower_count": 3200, "following_count": 45, "signature": "工具极客，专注桌面自动化与命令行实战" },
+      { "nickname": "山间效率局小号", "follower_count": 180, "following_count": 12, "signature": "日常随手拍" }
+    ],
+    "works": [
+      {
+        "ItemInfo": {
+          "BaseInfo": { "Id": 7900000000000000401, "CreateTime": 1796284800, "OpenUserId": "demo_author_001", "Desc": "【命令行实战01】30秒筛出低粉高赞黑马选题，别再瞎刷对标 #命令行实战 #效率工具", "ItemTitle": "命令行实战01：30秒筛黑马" },
+          "StatisticsInfo": { "DiggCountI64": 18600, "CommentCountI64": 940, "ShareCountI64": 4120, "CollectCount": 9850 },
+          "ShareInfo": { "Url": "https://www.douyin.com/video/7900000000000000401" }
+        },
+        "RelatedUserInfo": { "7900000000000000401.1": { "BaseInfo": { "OpenId": "demo_author_001", "Nickname": "山间效率局" } } }
+      },
+      {
+        "ItemInfo": {
+          "BaseInfo": { "Id": 7900000000000000402, "CreateTime": 1796112000, "OpenUserId": "demo_author_001", "Desc": "【命令行实战02】免下载整理 500 条抖音吃灰收藏夹，3秒检索知识库 #命令行实战 #知识管理", "ItemTitle": "命令行实战02：收藏夹救援" },
+          "StatisticsInfo": { "DiggCountI64": 14800, "CommentCountI64": 620, "ShareCountI64": 3300, "CollectCount": 8900 },
+          "ShareInfo": { "Url": "https://www.douyin.com/video/7900000000000000402" }
+        },
+        "RelatedUserInfo": { "7900000000000000402.1": { "BaseInfo": { "OpenId": "demo_author_001", "Nickname": "山间效率局" } } }
+      },
+      {
+        "ItemInfo": {
+          "BaseInfo": { "Id": 7900000000000000403, "CreateTime": 1795939200, "OpenUserId": "demo_author_001", "Desc": "【命令行实战03】为什么 90% 的 AI 自动回评都会翻车？8 层防注入避坑指南 #命令行实战 #AI安全", "ItemTitle": "命令行实战03：评论防注入" },
+          "StatisticsInfo": { "DiggCountI64": 22400, "CommentCountI64": 1350, "ShareCountI64": 5400, "CollectCount": 12100 },
+          "ShareInfo": { "Url": "https://www.douyin.com/video/7900000000000000403" }
+        },
+        "RelatedUserInfo": { "7900000000000000403.1": { "BaseInfo": { "OpenId": "demo_author_001", "Nickname": "山间效率局" } } }
+      },
+      {
+        "ItemInfo": {
+          "BaseInfo": { "Id": 7900000000000000404, "CreateTime": 1795766400, "OpenUserId": "demo_author_001", "Desc": "聊聊我今年换电脑的 3 个真实感受，不吹不黑 #数码日常", "ItemTitle": "换电脑的3个真实感受" },
+          "StatisticsInfo": { "DiggCountI64": 2900, "CommentCountI64": 180, "ShareCountI64": 210, "CollectCount": 420 },
+          "ShareInfo": { "Url": "https://www.douyin.com/video/7900000000000000404" }
+        },
+        "RelatedUserInfo": { "7900000000000000404.1": { "BaseInfo": { "OpenId": "demo_author_001", "Nickname": "山间效率局" } } }
+      },
+      {
+        "ItemInfo": {
+          "BaseInfo": { "Id": 7900000000000000405, "CreateTime": 1795507200, "OpenUserId": "demo_author_001", "Desc": "周末桌面理线随手拍，极简工位才舒服 #桌面日常", "ItemTitle": "周末桌面理线随手拍" },
+          "StatisticsInfo": { "DiggCountI64": 1850, "CommentCountI64": 95, "ShareCountI64": 110, "CollectCount": 310 },
+          "ShareInfo": { "Url": "https://www.douyin.com/video/7900000000000000405" }
+        },
+        "RelatedUserInfo": { "7900000000000000405.1": { "BaseInfo": { "OpenId": "demo_author_001", "Nickname": "山间效率局" } } }
+      },
+      {
+        "ItemInfo": {
+          "BaseInfo": { "Id": 7900000000000000406, "CreateTime": 1795334400, "OpenUserId": "demo_author_001", "Desc": "普通人学 Python 最容易踩的 3 个误区，别再一上来啃语法书 #Python #避坑", "ItemTitle": "学Python最容易踩的3个误区" },
+          "StatisticsInfo": { "DiggCountI64": 4600, "CommentCountI64": 310, "ShareCountI64": 680, "CollectCount": 1920 },
+          "ShareInfo": { "Url": "https://www.douyin.com/video/7900000000000000406" }
+        },
+        "RelatedUserInfo": { "7900000000000000406.1": { "BaseInfo": { "OpenId": "demo_author_001", "Nickname": "山间效率局" } } }
+      }
+    ]
+  },
   "history_live": [
     { "room_id": "7980000000000000001", "title": "独立开发者效率工具夜谈", "anchor_nickname": "林深代码工坊", "watch_time": 1796304000 },
     { "room_id": "7980000000000000002", "title": "短视频选题复盘拆解直播", "anchor_nickname": "山间效率局", "watch_time": 1796220000 }

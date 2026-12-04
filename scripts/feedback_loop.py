@@ -34,6 +34,100 @@ STAR_GH_TIMEOUT_SEC = 15
 COOLDOWN_DAYS = 3
 COOLDOWN_SEC = COOLDOWN_DAYS * 24 * 60 * 60
 INITIAL_THRESHOLD = 35
+LOCAL_SKILL_VERSION = "2.1.0"
+UPDATE_OK_COOLDOWN_SEC = 30 * 24 * 60 * 60
+UPDATE_FAIL_COOLDOWN_SEC = 7 * 24 * 60 * 60
+
+
+def _update_check_file() -> Path:
+    return state_dir() / "update-check.json"
+
+
+def _parse_semver(tag: str) -> Tuple[int, int, int]:
+    m = re.match(r"^v?(\d+)\.(\d+)\.(\d+)", (tag or "").strip())
+    if not m:
+        return (0, 0, 0)
+    return int(m.group(1)), int(m.group(2)), int(m.group(3))
+
+
+def cmd_check_update(args: argparse.Namespace) -> Dict[str, Any]:
+    """Read-only 30-day remote tag check (writes ONLY to user state dir, never mutates repo)."""
+    path = _update_check_file()
+    now = int(time.time())
+    if getattr(args, "disable", False):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"status": "off", "checked_at": now}, indent=2) + "\n", encoding="utf-8")
+        return {"status": "off", "local_version": LOCAL_SKILL_VERSION, "message": "已关闭版本更新检查。"}
+
+    if args.demo:
+        return {
+            "mode": "demo",
+            "status": "up_to_date",
+            "local_version": LOCAL_SKILL_VERSION,
+            "latest_version": LOCAL_SKILL_VERSION,
+            "has_update": False,
+            "message": f"Demo: 当前已是最新 v{LOCAL_SKILL_VERSION}（每 30 天只读检查一次远程 tag，绝不自动改文件）。",
+        }
+
+    cached: Dict[str, Any] = {}
+    if path.is_file():
+        try:
+            loaded = json.loads(path.read_text(encoding="utf-8"))
+            if isinstance(loaded, dict):
+                cached = loaded
+        except (OSError, json.JSONDecodeError):
+            cached = {}
+
+    if cached.get("status") == "off" and not getattr(args, "force", False):
+        return {"status": "off", "local_version": LOCAL_SKILL_VERSION, "has_update": False, "message": "已关闭更新提醒。"}
+
+    last_at = int(cached.get("checked_at") or 0)
+    last_st = str(cached.get("status") or "")
+    if not getattr(args, "force", False) and last_at > 0:
+        if last_st == "ok" and now - last_at < UPDATE_OK_COOLDOWN_SEC:
+            return {"status": "skipped_recent_ok", "local_version": LOCAL_SKILL_VERSION, "has_update": False, "message": "30 天内已检查过版本，本次静默跳过。"}
+        if last_st == "failed" and now - last_at < UPDATE_FAIL_COOLDOWN_SEC:
+            return {"status": "skipped_recent_failed", "local_version": LOCAL_SKILL_VERSION, "has_update": False, "message": "7 天内检查失败，暂不重试。"}
+
+    git_bin = shutil.which("git")
+    if not git_bin or not (REPO_ROOT / ".git").exists():
+        return {"status": "not_git_clone", "local_version": LOCAL_SKILL_VERSION, "has_update": False, "message": "当前目录非 git 克隆，跳过远程版本检查。"}
+
+    try:
+        proc = subprocess.run(
+            [git_bin, "-C", str(REPO_ROOT), "ls-remote", "--tags", "--refs", "--sort=-v:refname", "origin", "v*"],
+            capture_output=True,
+            text=True,
+            timeout=12,
+            check=False,
+        )
+    except Exception:
+        proc = None
+
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if proc is None or proc.returncode != 0:
+        path.write_text(json.dumps({"status": "failed", "checked_at": now}, indent=2) + "\n", encoding="utf-8")
+        return {"status": "failed", "local_version": LOCAL_SKILL_VERSION, "has_update": False, "message": "离线或无法连通远端，7 天后再试。"}
+
+    tags = []
+    for line in (proc.stdout or "").splitlines():
+        if "refs/tags/" in line:
+            tags.append(line.split("refs/tags/", 1)[1].strip())
+    latest = tags[0].lstrip("v") if tags else LOCAL_SKILL_VERSION
+    has_update = _parse_semver(latest) > _parse_semver(LOCAL_SKILL_VERSION)
+    path.write_text(json.dumps({"status": "ok", "checked_at": now, "latest_version": latest}, indent=2) + "\n", encoding="utf-8")
+    return {
+        "status": "update_available" if has_update else "up_to_date",
+        "local_version": LOCAL_SKILL_VERSION,
+        "latest_version": latest,
+        "has_update": has_update,
+        "releases_url": f"{REPO_URL}/releases",
+        "message": (
+            f"发现新版本 v{latest}（当前 v{LOCAL_SKILL_VERSION}），更新说明见 {REPO_URL}/releases ；需要时运行 `git pull --ff-only`。"
+            if has_update
+            else f"当前已是最新版本 v{LOCAL_SKILL_VERSION}。"
+        ),
+    }
 
 
 def _state_file_path() -> Path:
@@ -495,6 +589,12 @@ def main() -> None:
     p_issue.add_argument("--json", action="store_true", help="Output JSON")
     p_issue.add_argument("--demo", action="store_true", help="Preview sanitization offline with synthetic dirty input")
 
+    p_upd = sub.add_parser("check-update", help="Read-only 30-day tag check for new releases (never auto-modifies repo)")
+    p_upd.add_argument("--force", action="store_true", help="Ignore 30-day cooldown and check now")
+    p_upd.add_argument("--disable", action="store_true", help="Permanently disable update checks")
+    p_upd.add_argument("--json", action="store_true", help="Output JSON")
+    p_upd.add_argument("--demo", action="store_true", help="Simulate check-update offline")
+
     args = parser.parse_args()
     try:
         if args.command == "check-star":
@@ -503,6 +603,8 @@ def main() -> None:
             res = cmd_record_action(args)
         elif args.command == "star":
             res = cmd_star(args)
+        elif args.command == "check-update":
+            res = cmd_check_update(args)
         else:
             res = cmd_report_issue(args)
         _render_output(res, args.json)

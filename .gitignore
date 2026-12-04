@@ -29,3 +29,6 @@ Thumbs.db
 .vscode/
 .idea/
 CLAUDE.md
+
+# Internal launch & operations notes (never publish)
+docs/launch-pack/

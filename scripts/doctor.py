@@ -55,6 +55,11 @@ COMBO_SCOPE_MATRIX: List[Tuple[str, str, List[str]]] = [
         "scripts/avatar_studio.py",
         ["aweme_ai.avatar.openapi_profile", "aweme_ai.avatar.openapi_biz", "aweme_ai.avatar.manage"],
     ),
+    (
+        "组合 8 · 同行对标账号拆解 (account_radar)",
+        "scripts/account_radar.py",
+        ["aweme.discover.search_v3", "aweme.dy.search_v3", "user.video.engagement.records"],
+    ),
 ]
 
 
@@ -155,7 +160,7 @@ def run_doctor(args: argparse.Namespace) -> Dict[str, Any]:
             },
             "update": {"checked": False, "summary": "Demo mode"},
             "combos": combos,
-            "next_steps": ["全部 7 大工作流已就绪；离线体验可随时追加 `--demo`。"],
+            "next_steps": ["全部 8 大工作流已就绪；离线体验可随时追加 `--demo`。"],
         }
 
     cli_bin = resolve_cli_bin()
@@ -270,7 +275,7 @@ def render_markdown(rep: Dict[str, Any]) -> str:
     if rep.get("update"):
         lines.append(f"- **官方 CLI 更新检测**：{rep['update'].get('summary', '-')}")
 
-    lines.extend(["", "## 二、7 大工作流可用性矩阵", "", "| 工作流 | 脚本 | 状态 | 说明 |", "| :--- | :--- | :--- | :--- |"])
+    lines.extend(["", "## 二、8 大工作流可用性矩阵", "", "| 工作流 | 脚本 | 状态 | 说明 |", "| :--- | :--- | :--- | :--- |"])
     for row in rep["combos"]:
         lines.append(f"| {row['combo']} | `{row['script']}` | `{row['status']}` | {row['note']} |")
 

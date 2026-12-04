@@ -230,71 +230,99 @@ def parse_json_output(raw: str) -> Dict[str, Any]:
     raise DouyinCLIError("Failed to parse JSON from CLI output.", raw=sanitize_text(text[:500]))
 
 
-def run_cli(args: List[str], timeout: int = 35) -> Dict[str, Any]:
+def run_cli(args: List[str], timeout: int = 35, retry_readonly: bool = False) -> Dict[str, Any]:
     """Execute douyin-open-cli with given arguments and return parsed JSON envelope.
 
     Notes:
     - Official CLI may emit 24h auto-update progress notices on stderr while stdout
       remains valid business JSON; we prefer stdout whenever valid JSON is present.
+    - When `retry_readonly=True`, retries once on transient read-only timeouts or
+      SDK cold-start DID/IID blips (NEVER enabled for write operations).
     """
     cli_bin = resolve_cli_bin()
     if not cli_bin:
         raise DouyinCLIError(
             "douyin-open-cli not found in DOUYIN_CLI_BIN, PATH, or ~/.local/bin. "
-            "Run `python3 scripts/doctor.py` or read references/install-and-auth.md to install, "
+            "Run `python3 scripts/dy.py doctor` or read references/install-and-auth.md to install, "
             "or pass --demo to try offline mode.",
             code="CLI_NOT_FOUND",
         )
 
     cmd = [cli_bin] + list(args)
-    try:
-        proc = subprocess.run(
-            cmd,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=timeout,
-            check=False,
-        )
-    except subprocess.TimeoutExpired as exc:
-        raise DouyinCLIError(
-            f"CLI command timed out after {timeout}s: {' '.join(args)} "
-            "(Do not blindly retry write commands; verify state first.)",
-            code="TIMEOUT",
-        ) from exc
-    except OSError as exc:
-        raise DouyinCLIError(f"Failed to launch douyin-open-cli: {exc}", code="EXEC_ERROR") from exc
+    attempts = 2 if retry_readonly else 1
+    last_exc: Optional[DouyinCLIError] = None
 
-    stdout = proc.stdout or ""
-    stderr = proc.stderr or ""
-    if stdout.strip():
+    for attempt in range(attempts):
         try:
-            payload = parse_json_output(stdout)
-            return payload
-        except DouyinCLIError:
-            # Fall through to inspect stderr if stdout wasn't JSON
-            if stderr.strip():
-                try:
-                    return parse_json_output(stderr)
-                except DouyinCLIError:
-                    pass
-            raise
+            proc = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=timeout,
+                check=False,
+            )
+        except subprocess.TimeoutExpired as exc:
+            last_exc = DouyinCLIError(
+                f"CLI command timed out after {timeout}s: {' '.join(args)} "
+                "(Do not blindly retry write commands; verify state first.)",
+                code="TIMEOUT",
+            )
+            if attempt + 1 < attempts:
+                time.sleep(0.8)
+                continue
+            raise last_exc from exc
+        except OSError as exc:
+            raise DouyinCLIError(f"Failed to launch douyin-open-cli: {exc}", code="EXEC_ERROR") from exc
 
-    if stderr.strip():
-        try:
-            return parse_json_output(stderr)
-        except DouyinCLIError as exc:
-            raise DouyinCLIError(
-                f"CLI exited with code {proc.returncode}: {sanitize_text(stderr.strip()[:400])}",
+        stdout = proc.stdout or ""
+        stderr = proc.stderr or ""
+        payload: Optional[Dict[str, Any]] = None
+        if stdout.strip():
+            try:
+                payload = parse_json_output(stdout)
+            except DouyinCLIError:
+                if stderr.strip():
+                    try:
+                        payload = parse_json_output(stderr)
+                    except DouyinCLIError:
+                        pass
+                if payload is None:
+                    raise
+        elif stderr.strip():
+            try:
+                payload = parse_json_output(stderr)
+            except DouyinCLIError as exc:
+                last_exc = DouyinCLIError(
+                    f"CLI exited with code {proc.returncode}: {sanitize_text(stderr.strip()[:400])}",
+                    code=f"EXIT_{proc.returncode}",
+                    raw=sanitize_text(stderr[:400]),
+                )
+                if attempt + 1 < attempts:
+                    time.sleep(0.8)
+                    continue
+                raise last_exc from exc
+        else:
+            last_exc = DouyinCLIError(
+                f"CLI exited with code {proc.returncode} and empty output.",
                 code=f"EXIT_{proc.returncode}",
-                raw=sanitize_text(stderr[:400]),
-            ) from exc
+            )
+            if attempt + 1 < attempts:
+                time.sleep(0.8)
+                continue
+            raise last_exc
 
-    raise DouyinCLIError(
-        f"CLI exited with code {proc.returncode} and empty output.",
-        code=f"EXIT_{proc.returncode}",
-    )
+        # Retry once on transient read-only server timeout or PC SDK DID/IID cold blip
+        if payload.get("ok") is False and attempt + 1 < attempts:
+            err = payload.get("error") if isinstance(payload.get("error"), dict) else {}
+            err_blob = f"{err.get('code', '')} {err.get('message', '')}".lower()
+            if any(tok in err_blob for tok in ("request_timeout", "did and iid", "device identity unavailable", "502", "upstream")):
+                time.sleep(1.0)
+                continue
+        return payload
+
+    raise last_exc or DouyinCLIError("CLI execution failed unexpectedly.")
 
 
 def unwrap_response(payload: Dict[str, Any], allow_comment_envelope: bool = False) -> Tuple[Dict[str, Any], str]:
@@ -621,21 +649,59 @@ def fetch_video_pack_batch(video_ids: List[str], batch_size: int = 20) -> Dict[s
     return results
 
 
-def fetch_video_text(video_id: str, use_cache: bool = True, ttl_sec: int = DEFAULT_CACHE_TTL_SEC) -> str:
-    """Call `video text --video-id <ID>` with optional TTL cache."""
+def strip_transcript_urls(text: str) -> str:
+    """Remove embedded frame-screenshot URLs inside high_quality_text before counting spoken chars."""
+    if not text:
+        return ""
+    no_urls = re.sub(r"https?://[^\s\)\]>\"']+", "", text)
+    return re.sub(r"\s+", " ", no_urls).strip()
+
+
+def fetch_video_text_detail(
+    video_id: str,
+    use_cache: bool = True,
+    ttl_sec: int = DEFAULT_CACHE_TTL_SEC,
+) -> Dict[str, Any]:
+    """Call `video text --video-id <ID>` and return structured text + availability status.
+
+    Gracefully handles official `err_no=28001007` (item_id not available / transcript not indexed yet).
+    """
     vid = str(video_id).strip()
     if not vid:
-        return ""
+        return {"text": "", "status": "missing", "clean_char_count": 0, "reason": "empty video_id"}
     if use_cache:
-        hit, cached = cache_get("video_text", vid, ttl_sec=ttl_sec)
-        if hit and isinstance(cached, str):
+        hit, cached = cache_get("video_text_v2", vid, ttl_sec=ttl_sec)
+        if hit and isinstance(cached, dict):
             return cached
-    payload = run_cli(["video", "text", "--video-id", vid])
-    data, _ = unwrap_response(payload)
-    text, _ = strip_invisible_chars(str(data.get("high_quality_text") or "").strip())
+    try:
+        payload = run_cli(["video", "text", "--video-id", vid], retry_readonly=True)
+        data, _ = unwrap_response(payload)
+        text, _ = strip_invisible_chars(str(data.get("high_quality_text") or "").strip())
+        clean_len = len(strip_transcript_urls(text))
+        res = {
+            "text": text,
+            "status": "ok" if text else "missing",
+            "clean_char_count": clean_len,
+            "reason": "" if text else "服务端尚未索引或无口播文本",
+        }
+    except DouyinCLIError as exc:
+        if exc.code == "28001007" or "28001007" in str(exc) or "not available" in str(exc).lower():
+            res = {
+                "text": "",
+                "status": "missing",
+                "clean_char_count": 0,
+                "reason": "服务端暂未生成该视频文稿 (err_no=28001007)",
+            }
+        else:
+            raise
     if use_cache:
-        cache_set("video_text", vid, text)
-    return text
+        cache_set("video_text_v2", vid, res)
+    return res
+
+
+def fetch_video_text(video_id: str, use_cache: bool = True, ttl_sec: int = DEFAULT_CACHE_TTL_SEC) -> str:
+    """Call `video text --video-id <ID>` with optional TTL cache and 28001007 graceful fallback."""
+    return str(fetch_video_text_detail(video_id, use_cache=use_cache, ttl_sec=ttl_sec).get("text") or "")
 
 
 def lookup_author_followers(

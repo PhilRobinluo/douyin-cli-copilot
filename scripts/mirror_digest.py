@@ -1,5 +1,12 @@
 #!/usr/bin/env python3
-"""Combo 5: Full-dimension personal scrolling mirror + 'Today on Douyin' text digest (stdlib only)."""
+"""Combo 5: Full-dimension personal scrolling mirror + 'Today on Douyin' text digest (stdlib only).
+
+Field-calibrated accuracy guarantees:
+- Respects `history search` returning `encrypted_query` (counts frequency without polluting interest terms).
+- Supports `--tz-offsets` travel timezone schedule (`[["2026-11-21",-10],["2099-12-31",8]]`).
+- Distinguishes `late_night_count` vs `late_night_nights` (prevents diagnosing 1 late night as chronic insomnia).
+- Explicitly reports data-window caveats (watch history ~30 days vs full likes/favorites/following).
+"""
 
 from __future__ import annotations
 
@@ -9,7 +16,7 @@ import json
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, Dict, List, Set, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 from dy_common import (
     Anonymizer,
@@ -33,8 +40,34 @@ from dy_common import (
 )
 
 
+def _load_tz_schedule(tz_file: str) -> List[Tuple[str, float]]:
+    if not tz_file:
+        return []
+    raw = json.loads(Path(tz_file).expanduser().read_text(encoding="utf-8"))
+    out: List[Tuple[str, float]] = []
+    if isinstance(raw, list):
+        for item in raw:
+            if isinstance(item, (list, tuple)) and len(item) == 2:
+                out.append((str(item[0]), float(item[1])))
+    out.sort(key=lambda x: x[0])
+    return out
+
+
+def _to_local_dt(ts_sec: int, tz_schedule: List[Tuple[str, float]]) -> dt.datetime:
+    if not tz_schedule:
+        return dt.datetime.fromtimestamp(ts_sec)
+    utc_dt = dt.datetime.fromtimestamp(ts_sec, tz=dt.timezone.utc)
+    iso_day = utc_dt.strftime("%Y-%m-%d")
+    offset_hours = tz_schedule[-1][1]
+    for cutoff_date, off in tz_schedule:
+        if iso_day <= cutoff_date:
+            offset_hours = off
+            break
+    return utc_dt.astimezone(dt.timezone(dt.timedelta(hours=offset_hours)))
+
+
 def _fetch_history_live(limit: int) -> Tuple[List[Dict[str, Any]], Dict[str, int]]:
-    """Fetch watch history with millisecond Cursor pagination."""
+    """Fetch watch history with millisecond Cursor pagination (~30-day window)."""
     items: List[Dict[str, Any]] = []
     date_map: Dict[str, int] = {}
     seen: Set[str] = set()
@@ -48,7 +81,7 @@ def _fetch_history_live(limit: int) -> Tuple[List[Dict[str, Any]], Dict[str, int
         args = ["history", "video", "--count", str(batch)]
         if max_time > 0:
             args.extend(["--max-time", str(max_time)])
-        payload = run_cli(args)
+        payload = run_cli(args, retry_readonly=True)
         data, _ = unwrap_response(payload)
 
         raw_map = data.get("ItemDateMap") or {}
@@ -84,7 +117,7 @@ def _fetch_history_live(limit: int) -> Tuple[List[Dict[str, Any]], Dict[str, int
 
 def _fetch_likes_live(limit: int = 30) -> List[Dict[str, Any]]:
     try:
-        payload = run_cli(["user", "likes", "--count", str(min(30, max(1, limit)))])
+        payload = run_cli(["user", "likes", "--count", str(min(30, max(1, limit)))], retry_readonly=True)
         data, _ = unwrap_response(payload)
         return [normalize_pack_item(x) for x in (data.get("AwemeList") or []) if isinstance(x, dict)]
     except DouyinCLIError:
@@ -93,7 +126,7 @@ def _fetch_likes_live(limit: int = 30) -> List[Dict[str, Any]]:
 
 def _fetch_favorites_live(limit: int = 30) -> List[Dict[str, Any]]:
     try:
-        payload = run_cli(["user", "favorites", "--count", str(min(30, max(1, limit)))])
+        payload = run_cli(["user", "favorites", "--count", str(min(30, max(1, limit)))], retry_readonly=True)
         data, _ = unwrap_response(payload)
         raw = data.get("Items") or data.get("AwemeList") or []
         return [normalize_pack_item(x) for x in raw if isinstance(x, dict)]
@@ -115,7 +148,7 @@ def _fetch_following_live(limit: int = 40) -> List[Dict[str, Any]]:
         if max_time > 0:
             args.extend(["--max-time", str(max_time)])
         try:
-            payload = run_cli(args)
+            payload = run_cli(args, retry_readonly=True)
             data, _ = unwrap_response(payload)
         except DouyinCLIError:
             break
@@ -156,8 +189,28 @@ def _fetch_following_live(limit: int = 40) -> List[Dict[str, Any]]:
     return users[:limit]
 
 
-def _fetch_search_history_live(days: int = 7, limit: int = 20) -> List[Dict[str, Any]]:
-    """Fetch recent search history terms using Unix-second time window (graceful degrade)."""
+def _parse_search_history_entries(raw: Any, limit: int = 20) -> Tuple[List[str], int]:
+    """Separate readable plaintext search terms from encrypted_query entries (official CLI returns encrypted_query)."""
+    plain_words: List[str] = []
+    encrypted_count = 0
+    if not isinstance(raw, list):
+        return plain_words, encrypted_count
+    for entry in raw[:limit]:
+        if isinstance(entry, str) and entry.strip():
+            plain_words.append(clean_one_line(entry, 40))
+        elif isinstance(entry, dict):
+            if entry.get("encrypted_query") and not entry.get("word") and not entry.get("query"):
+                encrypted_count += 1
+                continue
+            w = str(entry.get("word") or entry.get("query") or entry.get("keyword") or "").strip()
+            if w:
+                plain_words.append(clean_one_line(w, 40))
+            else:
+                encrypted_count += 1
+    return plain_words, encrypted_count
+
+
+def _fetch_search_history_live(days: int = 7, limit: int = 20) -> Tuple[List[str], int]:
     end_sec = int(time.time())
     start_sec = max(1, end_sec - days * 86400)
     try:
@@ -173,28 +226,18 @@ def _fetch_search_history_live(days: int = 7, limit: int = 20) -> List[Dict[str,
                 str(limit),
             ],
             timeout=20,
+            retry_readonly=True,
         )
         data, _ = unwrap_response(payload)
         raw = data.get("user_history_words") or data.get("words") or data.get("list") or []
-        out: List[Dict[str, Any]] = []
-        if isinstance(raw, list):
-            for entry in raw[:limit]:
-                if isinstance(entry, str) and entry.strip():
-                    out.append({"word": clean_one_line(entry, 40), "time": 0})
-                elif isinstance(entry, dict):
-                    w = str(entry.get("word") or entry.get("query") or entry.get("keyword") or "").strip()
-                    if w:
-                        t = normalize_ts_to_sec(entry.get("time") or entry.get("create_time") or entry.get("timestamp"))
-                        out.append({"word": clean_one_line(w, 40), "time": t})
-        return out
+        return _parse_search_history_entries(raw, limit=limit)
     except DouyinCLIError:
-        return []
+        return [], 0
 
 
 def _fetch_live_history_live(limit: int = 10) -> List[Dict[str, Any]]:
-    """Fetch recent live-room watch history (count 1-20, graceful degrade)."""
     try:
-        payload = run_cli(["history", "live", "--count", str(min(20, max(1, limit))), "--cursor", "0"], timeout=20)
+        payload = run_cli(["history", "live", "--count", str(min(20, max(1, limit))), "--cursor", "0"], timeout=20, retry_readonly=True)
         data, _ = unwrap_response(payload)
         raw = data.get("list") or data.get("records") or data.get("rooms") or data.get("watch_records") or []
         out: List[Dict[str, Any]] = []
@@ -213,9 +256,8 @@ def _fetch_live_history_live(limit: int = 10) -> List[Dict[str, Any]]:
 
 
 def _fetch_mutuals_live(limit: int = 20) -> Dict[str, Any]:
-    """Fetch mutual-follow count & visible peers (respecting official privacy placeholders)."""
     try:
-        payload = run_cli(["user", "mutuals", "--count", str(limit), "--offset", "0"], timeout=20)
+        payload = run_cli(["user", "mutuals", "--count", str(limit), "--offset", "0"], timeout=20, retry_readonly=True)
         data, _ = unwrap_response(payload)
         raw_list = data.get("list") or []
         total = int(data.get("total") or len(raw_list))
@@ -245,16 +287,22 @@ def _build_mirror(
     likes: List[Dict[str, Any]],
     favorites: List[Dict[str, Any]],
     following: List[Dict[str, Any]],
-    search_history: List[Dict[str, Any]],
+    plain_search_words: List[str],
+    encrypted_search_count: int,
     live_history: List[Dict[str, Any]],
     mutuals: Dict[str, Any],
+    tz_schedule: List[Tuple[str, float]],
     anonymizer: Anonymizer,
 ) -> Dict[str, Any]:
     liked_ids = {x["video_id"] for x in likes if x["video_id"]}
     fav_ids = {x["video_id"] for x in favorites if x["video_id"]}
+    followed_nicks = {u["nickname"] for u in following if u.get("nickname")}
+    followed_oids = {u["open_id"] for u in following if u.get("open_id")}
 
     engaged_authors: Set[str] = set()
     engaged_open_ids: Set[str] = set()
+    watch_author_counts: Dict[str, Tuple[int, str]] = {}
+
     for src in (history, likes, favorites):
         for item in src:
             if item.get("author_name"):
@@ -262,7 +310,7 @@ def _build_mirror(
             if item.get("author_open_id"):
                 engaged_open_ids.add(item["author_open_id"])
 
-    hour_counts: Dict[int, int] = {}
+    hour_counts: Dict[int, int] = {h: 0 for h in range(24)}
     bucket_counts: Dict[str, int] = {
         "早晨 (06-11)": 0,
         "午后 (12-17)": 0,
@@ -271,6 +319,8 @@ def _build_mirror(
     }
     watched_not_liked = 0
     watched_not_engaged = 0
+    late_night_count = 0
+    late_night_dates: Set[str] = set()
 
     for item in history:
         vid = item["video_id"]
@@ -281,16 +331,27 @@ def _build_mirror(
         if not is_liked and not is_fav:
             watched_not_engaged += 1
 
+        aname = item.get("author_name") or ""
+        aoid = item.get("author_open_id") or ""
+        if aname and aname != "未知作者":
+            prev_c, _ = watch_author_counts.get(aname, (0, aoid))
+            watch_author_counts[aname] = (prev_c + 1, aoid)
+
         ts = date_map.get(vid, 0)
         if ts > 0:
-            h = dt.datetime.fromtimestamp(ts).hour
+            ldt = _to_local_dt(ts, tz_schedule)
+            h = ldt.hour
             hour_counts[h] = hour_counts.get(h, 0) + 1
             b = _bucket_hour(h)
             bucket_counts[b] = bucket_counts.get(b, 0) + 1
+            if 0 <= h <= 5:
+                late_night_count += 1
+                late_night_dates.add(ldt.strftime("%Y-%m-%d"))
 
     peak_hours = [
         {"hour": f"{h:02d}:00", "count": cnt}
         for h, cnt in sorted(hour_counts.items(), key=lambda kv: (-kv[1], kv[0]))[:3]
+        if cnt > 0
     ]
 
     ghost_following = []
@@ -306,19 +367,25 @@ def _build_mirror(
                 }
             )
 
-    top_terms = extract_hashtags_and_terms(
-        [x["desc"] for x in history + favorites] + [s["word"] for s in search_history]
-    )[:8]
+    watched_not_followed = []
+    for aname, (cnt, aoid) in sorted(watch_author_counts.items(), key=lambda kv: (-kv[1][0], kv[0])):
+        if aname not in followed_nicks and (not aoid or aoid not in followed_oids):
+            watched_not_followed.append({"nickname": anonymizer.author(aname), "watched_count": cnt})
+
+    top_terms = extract_hashtags_and_terms([x["desc"] for x in history + favorites] + plain_search_words)[:8]
 
     live_clean = [
-        {
-            "title": x["title"],
-            "anchor": anonymizer.author(x["anchor"]),
-            "watched_at": x["watched_at"],
-        }
+        {"title": x["title"], "anchor": anonymizer.author(x["anchor"]), "watched_at": x["watched_at"]}
         for x in live_history[:6]
     ]
     mutual_sample = [anonymizer.author(n) for n in (mutuals.get("visible_sample") or [])]
+
+    caveats = [
+        "观看历史窗口约回看近 30 天，喜欢/收藏/关注接口返回全量列表，对比时请留意时间口径差异。",
+        "官方 CLI `history search` 实测返回 `encrypted_query` 加密串，故仅统计搜索频次而不猜测具体搜索词。",
+    ]
+    if tz_schedule:
+        caveats.append(f"已按提供的 {len(tz_schedule)} 段行程时区表重算当地时间高峰与凌晨分布。")
 
     return {
         "history_sampled": len(history),
@@ -329,12 +396,17 @@ def _build_mirror(
         "watched_not_liked_ratio": round(safe_ratio(watched_not_liked, len(history)), 3),
         "passive_scroll_count": watched_not_engaged,
         "passive_scroll_ratio": round(safe_ratio(watched_not_engaged, len(history)), 3),
+        "late_night_count": late_night_count,
+        "late_night_nights": len(late_night_dates),
+        "hour_distribution": {str(h): cnt for h, cnt in hour_counts.items()},
         "time_buckets": bucket_counts,
         "peak_hours": peak_hours,
         "ghost_following_count": len(ghost_following),
         "ghost_following_sample": ghost_following[:8],
+        "watched_not_followed_sample": watched_not_followed[:6],
         "top_interest_terms": [{"term": t, "score": s} for t, s in top_terms],
-        "recent_search_words": [s["word"] for s in search_history[:10]],
+        "recent_search_words": plain_search_words[:10],
+        "encrypted_search_count": encrypted_search_count,
         "live_history_count": len(live_history),
         "live_history_sample": live_clean,
         "mutuals": {
@@ -342,6 +414,7 @@ def _build_mirror(
             "visible_count": int(mutuals.get("visible_count") or 0),
             "visible_sample": mutual_sample,
         },
+        "caveats": caveats,
     }
 
 
@@ -388,6 +461,7 @@ def _build_digest(
                 payload = run_cli(
                     ["search", "all", "--keyword", kw, "--publish-time", str(win), "--sort-type", "1", "--count", "5"],
                     timeout=25,
+                    retry_readonly=True,
                 )
                 data, _ = unwrap_response(payload)
                 parsed = [normalize_search_item(x) for x in (data.get("result") or [])]
@@ -402,7 +476,6 @@ def _build_digest(
 
     topic_results = parallel_map(_search_topic, topics, max_workers=3)
 
-    # Deduplicate video_ids and extract video_text concurrently
     unique_vids: List[str] = []
     for _, _, items in topic_results:
         for c in items:
@@ -442,6 +515,7 @@ def _build_digest(
 def run_mirror_digest(args: argparse.Namespace) -> Dict[str, Any]:
     anonymizer = Anonymizer(enabled=args.anonymize)
     use_cache = not getattr(args, "no_cache", False)
+    tz_schedule = _load_tz_schedule(getattr(args, "tz_offsets", "") or "")
     demo_data = load_demo_data() if args.demo else {}
 
     if args.demo:
@@ -464,7 +538,7 @@ def run_mirror_digest(args: argparse.Namespace) -> Dict[str, Any]:
                     "followed_at": format_ts(ct[idx], "%Y-%m-%d") if idx < len(ct) else "-",
                 }
             )
-        search_history = list(demo_data.get("history_search") or [])
+        plain_search_words, encrypted_search_count = _parse_search_history_entries(demo_data.get("history_search") or [])
         live_history = [
             {
                 "title": str(x.get("title") or "直播间"),
@@ -478,7 +552,6 @@ def run_mirror_digest(args: argparse.Namespace) -> Dict[str, Any]:
         mutuals = {"total": int(raw_mut.get("total") or len(vis)), "visible_count": len(vis), "visible_sample": vis}
     else:
         need_mirror = args.mode in ("mirror", "both")
-        # Run independent live history/profile reads concurrently (3-4x faster)
         with ThreadPoolExecutor(max_workers=4) as pool:
             f_hist = pool.submit(_fetch_history_live, args.history_limit)
             f_fav = pool.submit(_fetch_favorites_live, 30)
@@ -492,7 +565,7 @@ def run_mirror_digest(args: argparse.Namespace) -> Dict[str, Any]:
             favorites = f_fav.result()
             likes = f_likes.result() if f_likes else []
             following = f_follow.result() if f_follow else []
-            search_history = f_search.result()
+            plain_search_words, encrypted_search_count = f_search.result()
             live_history = f_live.result() if f_live else []
             mutuals = f_mut.result() if f_mut else {"total": 0, "visible_count": 0, "visible_sample": []}
 
@@ -503,9 +576,11 @@ def run_mirror_digest(args: argparse.Namespace) -> Dict[str, Any]:
             likes,
             favorites,
             following,
-            search_history,
+            plain_search_words,
+            encrypted_search_count,
             live_history,
             mutuals,
+            tz_schedule,
             anonymizer,
         )
         if args.mode in ("mirror", "both")
@@ -517,9 +592,7 @@ def run_mirror_digest(args: argparse.Namespace) -> Dict[str, Any]:
         if args.topics:
             topic_list = [t.strip() for t in args.topics.split(",") if t.strip()][: args.digest_topics]
         else:
-            terms = extract_hashtags_and_terms(
-                [x["desc"] for x in history + favorites] + [s["word"] for s in search_history]
-            )
+            terms = extract_hashtags_and_terms([x["desc"] for x in history + favorites] + plain_search_words)
             topic_list = [t for t, _ in terms[: args.digest_topics]]
         digest = _build_digest(topic_list, args.demo, demo_data, anonymizer, use_cache=use_cache)
 
@@ -540,12 +613,15 @@ def render_markdown(rep: Dict[str, Any]) -> str:
         lines.append("## 一、个人刷屏照妖镜（全维行为体检）")
         lines.append("")
         lines.append(
-            f"- 抽样样本：最近观看 **{m['history_sampled']}** 条 | 喜欢 {m['likes_sampled']} 条 | "
+            f"- 抽样样本：最近观看 **{m['history_sampled']}** 条（近30天窗口） | 喜欢 {m['likes_sampled']} 条 | "
             f"收藏 {m['favorites_sampled']} 条 | 关注 {m['following_sampled']} 人 | 直播记录 {m['live_history_count']} 条"
         )
         lines.append(
             f"- **看了不赞率**：{format_pct(m['watched_not_liked_ratio'])} ({m['watched_not_liked_count']}/{m['history_sampled']}) | "
             f"**纯划水率（不赞不藏）**：{format_pct(m['passive_scroll_ratio'])} ({m['passive_scroll_count']}/{m['history_sampled']})"
+        )
+        lines.append(
+            f"- **凌晨 00-05 点观看**：{m['late_night_count']} 条（集中在 **{m['late_night_nights']}** 个晚上，避免把单晚刷屏误判为常态熬夜）"
         )
         if m["peak_hours"]:
             peaks = "、".join(f"{x['hour']}({x['count']}条)" for x in m["peak_hours"])
@@ -566,7 +642,17 @@ def render_markdown(rep: Dict[str, Any]) -> str:
         if m.get("recent_search_words"):
             sw = " / ".join(f"`{w}`" for w in m["recent_search_words"])
             lines.append("")
-            lines.append(f"### 最近主动搜索过的词（`history search`）\n\n{sw}")
+            lines.append(f"### 最近主动搜索过的词\n\n{sw}")
+        elif m.get("encrypted_search_count", 0) > 0:
+            lines.append("")
+            lines.append(
+                f"### 主动搜索记录（`history search`）\n\n- 近 7 天共触发 **{m['encrypted_search_count']}** 次主动搜索（官方接口返回 `encrypted_query` 加密串，无法还原具体明文词，隐私保护到位）。"
+            )
+
+        if m.get("watched_not_followed_sample"):
+            wnf = "、".join(f"{x['nickname']}({x['watched_count']}条)" for x in m["watched_not_followed_sample"][:5])
+            lines.append("")
+            lines.append(f"### 看了却没关注的常看账号\n\n- {wnf}")
 
         if m.get("live_history_sample"):
             lines.append("")
@@ -591,6 +677,9 @@ def render_markdown(rep: Dict[str, Any]) -> str:
                 lines.append(f"- {g['nickname']}（关注于 {g['followed_at']}）{sig}")
         else:
             lines.append("- 抽样关注账号近期均保持活跃互动，未发现明显幽灵关注。")
+
+        lines.extend(["", "> **口径说明**：" + " ".join(m.get("caveats") or [])])
+        lines.append("> **出高清分享卡**：运行 `python3 scripts/dy.py card --style checkup`（或 `--style receipt`），零 Playwright 依赖直出 1080×1440 矢量分享卡。")
 
     d = rep.get("digest")
     if d is not None:
@@ -624,6 +713,7 @@ def main() -> None:
     parser.add_argument("--history-limit", type=int, default=60, help="Max watch-history entries to scan (default: 60)")
     parser.add_argument("--digest-topics", type=int, default=3, help="Number of auto-extracted topics for digest (default: 3)")
     parser.add_argument("--topics", default="", help="Optional comma-separated custom topics for digest")
+    parser.add_argument("--tz-offsets", default="", help="Optional JSON file of [[cutoff_date, utc_offset_hours], ...] for travel timezone correction")
     parser.add_argument("--out", default="", help="Optional file path to save the Markdown/JSON digest")
     parser.add_argument("--no-cache", action="store_true", help="Bypass 15-minute local TTL cache")
     parser.add_argument("--anonymize", action="store_true", help="Anonymize creator nicknames")

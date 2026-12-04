@@ -32,15 +32,18 @@ for _s in (sys.stdout, sys.stderr):
 SCRIPTS_DIR = Path(__file__).resolve().parent
 
 ROUTES: Dict[str, Tuple[str, List[str], str]] = {
-    "doctor": ("doctor.py", [], "环境、官方 CLI、登录态与 7 大工作流权限一键体检"),
+    "doctor": ("doctor.py", [], "环境、官方 CLI、登录态与 8 大工作流权限一键体检"),
     "radar": ("viral_radar.py", [], "组合 1：低粉黑马爆款雷达（视频/图文 + 时长 + 增量监控 + 二创简报）"),
     "autopsy": ("video_autopsy.py", [], "组合 2：丢链接全维爆款解剖 + 评论区追问 + 二创简报"),
     "rescue": ("favorites_rescue.py", [], "组合 3：吃灰收藏夹免下载并发救援"),
     "guard": ("comment_guard.py", [], "组合 4：评论区 8 类纵深防注入、防重回与合规防火墙"),
-    "mirror": ("mirror_digest.py", [], "组合 5：全维刷屏照妖镜（视频/搜索/直播/互关）+ 今日速览"),
+    "mirror": ("mirror_digest.py", [], "组合 5：全维刷屏照妖镜（跨时区/直播/互关/加密搜索）+ 今日速览"),
     "review": ("works_review.py", ["review"], "组合 6a：自己作品四象限复盘 + 赞粉比 + 二次起量增速追踪"),
-    "publish-prep": ("works_review.py", ["publish-prep"], "组合 6b：非公开预演投稿方案（锁死 private/friends + 标题硬门禁）"),
+    "publish-prep": ("works_review.py", ["publish-prep"], "组合 6b：非公开预演投稿方案（锁死 private/friends + 上行估时 + 标题硬门禁）"),
     "avatar": ("avatar_studio.py", [], "组合 7：官方 AI 分身 & 自建 Agent 分身驾驶舱（状态/人设/ZIP防泄密体检）"),
+    "account": ("account_radar.py", [], "组合 8：同行对标账号深度运营拆解（系列起量中位数 + 标题公式 + 发布节奏）"),
+    "card": ("card_studio.py", [], "零依赖 1080×1440 高清社交分享卡（算法确诊单 / 热敏小票 / 创作者战报）"),
+    "check-update": ("feedback_loop.py", ["check-update"], "每 30 天只读检测新版本 Release Tag（绝不自动改文件）"),
     "check-star": ("feedback_loop.py", ["check-star"], "只读探测 GitHub Star 状态与冷却期"),
     "star": ("feedback_loop.py", ["star"], "经用户明确授权后执行 GitHub Star 或设置冷却"),
     "issue": ("feedback_loop.py", ["report-issue"], "强脱敏预览并一键提交 Bug / Feature Issue"),
@@ -48,7 +51,7 @@ ROUTES: Dict[str, Tuple[str, List[str], str]] = {
 
 
 def _print_help() -> None:
-    print("Douyin CLI Copilot — Unified Zero-Dependency CLI Dispatcher (v2.0)\n")
+    print("Douyin CLI Copilot — Unified Zero-Dependency CLI Dispatcher (v2.1)\n")
     print("Usage:")
     print("  python3 scripts/dy.py <command> [options...]\n")
     print("Commands:")
