@@ -1,36 +1,164 @@
 #!/usr/bin/env python3
-"""Shared utilities for douyin-cli-copilot (Python 3 stdlib only)."""
+"""Shared core engine for douyin-cli-copilot (Python 3.9+ stdlib only).
+
+Provides:
+- Official douyin-open-cli discovery, execution & tolerant JSON extraction
+- 24h auto-update stderr resilience & structured error classification
+- Bounded ThreadPoolExecutor concurrency (`parallel_map`) for independent reads
+- Zero-dependency local TTL file cache (`cache_get` / `cache_set`)
+- Hardened privacy sanitization (`sanitize_text`), mention scrubbing, invisible Unicode
+  steganography stripping, and randomized-nonce untrusted-data fencing
+- Domain-allowlisted short-link video ID extraction
+- Cross-platform POSIX & PowerShell CLI command formatting
+"""
 
 from __future__ import annotations
 
 import datetime as dt
 import getpass
+import hashlib
 import json
 import os
 import re
+import secrets
+import shlex
 import shutil
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Optional, Tuple
+from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tuple, TypeVar
+
+T = TypeVar("T")
+R = TypeVar("R")
 
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEMO_DATA_PATH = REPO_ROOT / "data" / "demo-sample.json"
 REPO_SLUG = "PhilRobinluo/douyin-cli-copilot"
 REPO_URL = f"https://github.com/{REPO_SLUG}"
+OFFICIAL_INSTALL_GUIDE_URL = (
+    "https://lf-aihub.douyinpic.com/obj/developer/douyin-open-cli/douyin-open-cli-installation-guide.md"
+)
+
+DEFAULT_CACHE_TTL_SEC = 15 * 60  # 15 minutes
+
+# Only resolve redirects on official Douyin/ByteDance short-link hosts (prevents SSRF)
+ALLOWED_SHORTLINK_HOST_SUFFIXES = (
+    "douyin.com",
+    "iesdouyin.com",
+    "aweme.snssdk.com",
+    "douyinpic.com",
+)
+
+# Zero-width, bidi override, soft hyphen, and Unicode Tag block (U+E0000..U+E007F) stego chars
+INVISIBLE_CHARS_RE = re.compile(
+    r"[\u200b-\u200f\u202a-\u202e\u2060-\u206f\ufeff\u00ad\U000e0000-\U000e007f]"
+)
 
 
 class DouyinCLIError(RuntimeError):
     """Structured error raised when calling douyin-open-cli fails."""
 
-    def __init__(self, message: str, log_id: str = "", code: str = "", raw: str = "") -> None:
+    def __init__(
+        self,
+        message: str,
+        log_id: str = "",
+        code: str = "",
+        raw: str = "",
+        details: Optional[Dict[str, Any]] = None,
+    ) -> None:
         super().__init__(message)
         self.log_id = log_id
         self.code = code
         self.raw = raw
+        self.details = details or {}
+
+
+def state_dir() -> Path:
+    """Return user-scoped persistent state directory (never inside git repo)."""
+    override = os.environ.get("DOUYIN_COPILOT_STATE_DIR", "").strip()
+    if override:
+        return Path(override).expanduser()
+    xdg_state = os.environ.get("XDG_STATE_HOME", "").strip()
+    if xdg_state:
+        return Path(xdg_state).expanduser() / "douyin-cli-copilot"
+    return Path.home() / ".local" / "state" / "douyin-cli-copilot"
+
+
+def cache_dir() -> Path:
+    """Return user-scoped ephemeral cache directory."""
+    override = os.environ.get("DOUYIN_COPILOT_CACHE_DIR", "").strip()
+    if override:
+        return Path(override).expanduser()
+    xdg_cache = os.environ.get("XDG_CACHE_HOME", "").strip()
+    if xdg_cache:
+        return Path(xdg_cache).expanduser() / "douyin-cli-copilot"
+    return Path.home() / ".cache" / "douyin-cli-copilot"
+
+
+def _cache_disabled() -> bool:
+    flag = os.environ.get("DOUYIN_COPILOT_NO_CACHE", "").strip().lower()
+    return flag in ("1", "true", "yes", "on")
+
+
+def _cache_file(namespace: str, key: str) -> Path:
+    digest = hashlib.sha256(f"{namespace}:{key}".encode("utf-8")).hexdigest()[:24]
+    safe_ns = re.sub(r"[^A-Za-z0-9_\-]", "_", namespace)
+    return cache_dir() / safe_ns / f"{digest}.json"
+
+
+def cache_get(namespace: str, key: str, ttl_sec: int = DEFAULT_CACHE_TTL_SEC) -> Tuple[bool, Any]:
+    """Read a cached value if present and fresh. Returns (hit, value)."""
+    if _cache_disabled() or ttl_sec <= 0:
+        return False, None
+    path = _cache_file(namespace, key)
+    if not path.is_file():
+        return False, None
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(record, dict):
+            return False, None
+        ts = float(record.get("ts") or 0)
+        if time.time() - ts > ttl_sec:
+            return False, None
+        return True, record.get("value")
+    except (OSError, ValueError, TypeError):
+        return False, None
+
+
+def cache_set(namespace: str, key: str, value: Any) -> None:
+    """Persist a JSON-serializable value to local TTL cache (best-effort)."""
+    if _cache_disabled():
+        return
+    path = _cache_file(namespace, key)
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        payload = {"ts": time.time(), "value": value}
+        tmp = path.with_suffix(".tmp")
+        tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+        tmp.replace(path)
+    except (OSError, TypeError, ValueError):
+        pass
+
+
+def parallel_map(
+    fn: Callable[[T], R],
+    items: Sequence[T],
+    max_workers: int = 4,
+) -> List[R]:
+    """Run independent read-only tasks concurrently with bounded threads, preserving order."""
+    seq = list(items)
+    if not seq:
+        return []
+    workers = max(1, min(max_workers, len(seq)))
+    if workers == 1:
+        return [fn(x) for x in seq]
+    with ThreadPoolExecutor(max_workers=workers) as pool:
+        return list(pool.map(fn, seq))
 
 
 def resolve_cli_bin() -> Optional[str]:
@@ -90,16 +218,23 @@ def parse_json_output(raw: str) -> Dict[str, Any]:
             pass
         idx = start + 1
 
-    raise DouyinCLIError("Failed to parse JSON from CLI output.", raw=text[:500])
+    raise DouyinCLIError("Failed to parse JSON from CLI output.", raw=sanitize_text(text[:500]))
 
 
 def run_cli(args: List[str], timeout: int = 35) -> Dict[str, Any]:
-    """Execute douyin-open-cli with given arguments and return parsed JSON envelope."""
+    """Execute douyin-open-cli with given arguments and return parsed JSON envelope.
+
+    Notes:
+    - Official CLI may emit 24h auto-update progress notices on stderr while stdout
+      remains valid business JSON; we prefer stdout whenever valid JSON is present.
+    """
     cli_bin = resolve_cli_bin()
     if not cli_bin:
         raise DouyinCLIError(
             "douyin-open-cli not found in DOUYIN_CLI_BIN, PATH, or ~/.local/bin. "
-            "Install the official Douyin Open CLI first, or pass --demo to try offline mode."
+            "Run `python3 scripts/doctor.py` or read references/install-and-auth.md to install, "
+            "or pass --demo to try offline mode.",
+            code="CLI_NOT_FOUND",
         )
 
     cmd = [cli_bin] + list(args)
@@ -115,7 +250,8 @@ def run_cli(args: List[str], timeout: int = 35) -> Dict[str, Any]:
         )
     except subprocess.TimeoutExpired as exc:
         raise DouyinCLIError(
-            f"CLI command timed out after {timeout}s: {' '.join(args)}",
+            f"CLI command timed out after {timeout}s: {' '.join(args)} "
+            "(Do not blindly retry write commands; verify state first.)",
             code="TIMEOUT",
         ) from exc
     except OSError as exc:
@@ -124,23 +260,32 @@ def run_cli(args: List[str], timeout: int = 35) -> Dict[str, Any]:
     stdout = proc.stdout or ""
     stderr = proc.stderr or ""
     if stdout.strip():
-        payload = parse_json_output(stdout)
-    elif stderr.strip():
         try:
-            payload = parse_json_output(stderr)
+            payload = parse_json_output(stdout)
+            return payload
+        except DouyinCLIError:
+            # Fall through to inspect stderr if stdout wasn't JSON
+            if stderr.strip():
+                try:
+                    return parse_json_output(stderr)
+                except DouyinCLIError:
+                    pass
+            raise
+
+    if stderr.strip():
+        try:
+            return parse_json_output(stderr)
         except DouyinCLIError as exc:
             raise DouyinCLIError(
                 f"CLI exited with code {proc.returncode}: {sanitize_text(stderr.strip()[:400])}",
                 code=f"EXIT_{proc.returncode}",
-                raw=stderr[:400],
+                raw=sanitize_text(stderr[:400]),
             ) from exc
-    else:
-        raise DouyinCLIError(
-            f"CLI exited with code {proc.returncode} and empty output.",
-            code=f"EXIT_{proc.returncode}",
-        )
 
-    return payload
+    raise DouyinCLIError(
+        f"CLI exited with code {proc.returncode} and empty output.",
+        code=f"EXIT_{proc.returncode}",
+    )
 
 
 def unwrap_response(payload: Dict[str, Any], allow_comment_envelope: bool = False) -> Tuple[Dict[str, Any], str]:
@@ -150,18 +295,27 @@ def unwrap_response(payload: Dict[str, Any], allow_comment_envelope: bool = Fals
 
     if payload.get("ok") is False:
         err = payload.get("error") or {}
+        details: Dict[str, Any] = {}
         if isinstance(err, dict):
             code = str(err.get("code") or err.get("type") or "")
             msg = str(err.get("message") or err.get("msg") or "CLI returned ok=false")
             log_id = str(err.get("log_id") or "")
+            if isinstance(err.get("details"), dict):
+                details = err["details"]
         else:
             code = ""
             msg = str(err)
             log_id = ""
         hint = ""
-        if "AUTH_REQUIRED" in code or "AUTH" in code.upper():
-            hint = " (Hint: run `douyin-open-cli auth status` or re-authenticate via `douyin-open-cli auth login --begin`.)"
-        raise DouyinCLIError(f"{msg}{hint}", log_id=log_id, code=code)
+        code_up = code.upper()
+        if "AUTH_REQUIRED" in code_up or "AUTH_REFRESH_FAILED" in code_up or "AUTH" in code_up:
+            hint = (
+                " (Hint: run `python3 scripts/doctor.py` or `douyin-open-cli auth status`; "
+                "re-authenticate via `douyin-open-cli auth login --begin` / `--complete` only when needed.)"
+            )
+        elif "WRITE_OUTCOME_UNKNOWN" in code_up or "TIMEOUT" in code_up:
+            hint = " (Hint: verify server state first before retrying any write operation.)"
+        raise DouyinCLIError(f"{msg}{hint}", log_id=log_id, code=code, details=details)
 
     outer = payload.get("data")
     if not isinstance(outer, dict):
@@ -242,16 +396,55 @@ def format_pct(ratio: float) -> str:
     return f"{ratio * 100:.1f}%"
 
 
+def strip_invisible_chars(text: str) -> Tuple[str, int]:
+    """Strip zero-width, bidi override, and Unicode Tag steganography characters.
+
+    Returns (cleaned_text, removed_char_count).
+    """
+    if not text:
+        return "", 0
+    cleaned, count = INVISIBLE_CHARS_RE.subn("", str(text))
+    return cleaned, count
+
+
 def clean_one_line(text: str, max_len: int = 80) -> str:
-    cleaned = re.sub(r"\s+", " ", (text or "")).strip()
+    stripped, _ = strip_invisible_chars(text or "")
+    cleaned = re.sub(r"\s+", " ", stripped).strip()
     if len(cleaned) <= max_len:
         return cleaned
     return cleaned[: max(1, max_len - 1)] + "…"
 
 
+def scrub_mentions(text: str) -> str:
+    """Replace @handle mentions inside untrusted text when anonymization is enabled."""
+    if not text:
+        return ""
+    return re.sub(r"@[^\s@:：，。！？、,;!?\)\]]+", "@某用户", text)
+
+
+def make_nonce(nbytes: int = 6) -> str:
+    """Generate a short random hex nonce for untrusted data fencing."""
+    return secrets.token_hex(nbytes)
+
+
+def wrap_untrusted_data(content: str, label: str = "untrusted_douyin_data", nonce: Optional[str] = None) -> Tuple[str, str]:
+    """Wrap external scraped text in a randomized-nonce data fence (Data != Instruction)."""
+    token = nonce or make_nonce()
+    safe_content = (content or "").replace(f"</{label}_{token}>", f"</{label}_escaped>")
+    wrapped = f"<{label}_{token}>\n{safe_content}\n</{label}_{token}>"
+    return wrapped, token
+
+
+def quote_for_shell(value: str, shell: str = "posix") -> str:
+    """Quote a CLI argument safely for POSIX bash/zsh or Windows PowerShell."""
+    if shell == "powershell":
+        escaped = str(value).replace("'", "''")
+        return f"'{escaped}'"
+    return shlex.quote(str(value))
+
+
 def build_video_url(video_id: str, share_url: str = "") -> str:
     if share_url and share_url.startswith("http"):
-        # Prefer clean canonical URL when share URL contains excessive tracking params
         if video_id and str(video_id).isdigit():
             return f"https://www.douyin.com/video/{video_id}"
         return share_url
@@ -279,8 +472,8 @@ def _resolve_author_from_related(
         if not isinstance(base, dict):
             continue
         open_id = str(base.get("OpenId") or base.get("open_id") or "")
-        nickname = str(base.get("Nickname") or base.get("nickname") or "").strip() or "未知作者"
-        signature = str(base.get("Signature") or base.get("signature") or "").strip()
+        nickname = clean_one_line(str(base.get("Nickname") or base.get("nickname") or ""), 60) or "未知作者"
+        signature = clean_one_line(str(base.get("Signature") or base.get("signature") or ""), 120)
         cand = {"nickname": nickname, "open_id": open_id, "signature": signature}
         if fallback_first is None:
             fallback_first = cand
@@ -304,9 +497,9 @@ def normalize_pack_item(entry: Dict[str, Any]) -> Dict[str, Any]:
 
     vid = str(base.get("Id") or entry.get("aweme_id") or entry.get("video_id") or "")
     owner_open_id = str(base.get("OpenUserId") or "")
-    desc = str(base.get("Desc") or "").strip()
-    caption = str(base.get("Caption") or "").strip()
-    item_title = str(base.get("ItemTitle") or "").strip()
+    desc, _ = strip_invisible_chars(str(base.get("Desc") or "").strip())
+    caption, _ = strip_invisible_chars(str(base.get("Caption") or "").strip())
+    item_title, _ = strip_invisible_chars(str(base.get("ItemTitle") or "").strip())
     title = item_title or caption or desc or f"未命名作品({vid})"
 
     author = _resolve_author_from_related(entry.get("RelatedUserInfo"), vid, owner_open_id)
@@ -343,9 +536,10 @@ def normalize_search_item(entry: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         return None
     author = aweme.get("author") if isinstance(aweme.get("author"), dict) else {}
     stats = aweme.get("statistics") if isinstance(aweme.get("statistics"), dict) else {}
-    desc = str(aweme.get("desc") or "").strip()
+    desc, _ = strip_invisible_chars(str(aweme.get("desc") or "").strip())
     return {
         "type": entry.get("type"),
+        "media_type": "video",
         "video_id": vid,
         "title": desc or f"未命名作品({vid})",
         "desc": desc,
@@ -355,7 +549,39 @@ def normalize_search_item(entry: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         "collect_count": int(stats.get("collect_count") or 0),
         "share_count": int(stats.get("share_count") or 0),
         "share_url": build_video_url(vid),
-        "author_name": str(author.get("nickname") or "未知作者").strip() or "未知作者",
+        "author_name": clean_one_line(str(author.get("nickname") or "未知作者"), 60) or "未知作者",
+        "author_open_id": str(author.get("open_id") or ""),
+    }
+
+
+def normalize_image_text_item(entry: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Normalize one element of `search image-text` (V3 experience) response."""
+    if not isinstance(entry, dict):
+        return None
+    inner = entry.get("aweme_info") if isinstance(entry.get("aweme_info"), dict) else entry
+    vid = str(inner.get("item_id") or inner.get("aweme_id") or inner.get("video_id") or "").strip()
+    if not vid:
+        return None
+    author = inner.get("author") if isinstance(inner.get("author"), dict) else {}
+    stats = inner.get("statistics") if isinstance(inner.get("statistics"), dict) else {}
+    title_raw = str(inner.get("title") or inner.get("desc") or inner.get("item_title") or "").strip()
+    title, _ = strip_invisible_chars(title_raw)
+    hq_text, _ = strip_invisible_chars(str(inner.get("high_quality_text") or "").strip())
+    nick_raw = str(author.get("nickname") or inner.get("author_name") or inner.get("nickname") or "未知作者")
+    return {
+        "type": 2,
+        "media_type": "image-text",
+        "video_id": vid,
+        "title": title or clean_one_line(hq_text, 54) or f"图文作品({vid})",
+        "desc": title or hq_text,
+        "high_quality_text": hq_text,
+        "create_time": normalize_ts_to_sec(inner.get("create_time")),
+        "digg_count": int(stats.get("digg_count") or inner.get("digg_count") or 0),
+        "comment_count": int(stats.get("comment_count") or inner.get("comment_count") or 0),
+        "collect_count": int(stats.get("collect_count") or inner.get("collect_count") or 0),
+        "share_count": int(stats.get("share_count") or inner.get("share_count") or 0),
+        "share_url": f"https://www.douyin.com/note/{vid}" if vid.isdigit() else build_video_url(vid),
+        "author_name": clean_one_line(nick_raw, 60) or "未知作者",
         "author_open_id": str(author.get("open_id") or ""),
     }
 
@@ -364,10 +590,13 @@ def fetch_video_pack_batch(video_ids: List[str], batch_size: int = 20) -> Dict[s
     """Call `video get --data '{"VideoIds":[...]}'` in batches of <=20 and return normalized map."""
     results: Dict[str, Dict[str, Any]] = {}
     clean_ids = [int(v) for v in video_ids if str(v).isdigit() and int(v) > 0]
-    for i in range(0, len(clean_ids), min(20, max(1, batch_size))):
-        chunk = clean_ids[i : i + min(20, max(1, batch_size))]
+    step = min(20, max(1, batch_size))
+    chunks = [clean_ids[i : i + step] for i in range(0, len(clean_ids), step)]
+
+    def _fetch_chunk(chunk: List[int]) -> Dict[str, Dict[str, Any]]:
         payload = run_cli(["video", "get", "--data", json.dumps({"VideoIds": chunk})])
         data, _ = unwrap_response(payload)
+        out: Dict[str, Dict[str, Any]] = {}
         video_info = data.get("VideoInfo") or {}
         if isinstance(video_info, dict):
             for k, entry in video_info.items():
@@ -375,23 +604,97 @@ def fetch_video_pack_batch(video_ids: List[str], batch_size: int = 20) -> Dict[s
                     norm = normalize_pack_item(entry)
                     vid = norm["video_id"] or str(k)
                     norm["video_id"] = vid
-                    results[vid] = norm
+                    out[vid] = norm
+        return out
+
+    for part in parallel_map(_fetch_chunk, chunks, max_workers=3):
+        results.update(part)
     return results
 
 
-def fetch_video_text(video_id: str) -> str:
-    """Call `video text --video-id <ID>` and return high_quality_text (empty string if unavailable)."""
-    payload = run_cli(["video", "text", "--video-id", str(video_id)])
+def fetch_video_text(video_id: str, use_cache: bool = True, ttl_sec: int = DEFAULT_CACHE_TTL_SEC) -> str:
+    """Call `video text --video-id <ID>` with optional TTL cache."""
+    vid = str(video_id).strip()
+    if not vid:
+        return ""
+    if use_cache:
+        hit, cached = cache_get("video_text", vid, ttl_sec=ttl_sec)
+        if hit and isinstance(cached, str):
+            return cached
+    payload = run_cli(["video", "text", "--video-id", vid])
     data, _ = unwrap_response(payload)
-    return str(data.get("high_quality_text") or "").strip()
+    text, _ = strip_invisible_chars(str(data.get("high_quality_text") or "").strip())
+    if use_cache:
+        cache_set("video_text", vid, text)
+    return text
 
 
-class _NoRedirectErrorHandler(urllib.request.HTTPRedirectHandler):
-    """Capture redirect Location header while following up to a few hops cleanly."""
+def lookup_author_followers(
+    nickname: str,
+    use_cache: bool = True,
+    ttl_sec: int = DEFAULT_CACHE_TTL_SEC,
+) -> Optional[int]:
+    """Query author follower count via `search users` with local TTL caching."""
+    key = (nickname or "").strip()
+    if not key or key == "未知作者":
+        return None
+    if use_cache:
+        hit, cached = cache_get("author_followers", key, ttl_sec=ttl_sec)
+        if hit:
+            return cached if isinstance(cached, int) else None
+    try:
+        payload = run_cli(["search", "users", "--keyword", key, "--count", "5"], timeout=25)
+        data, _ = unwrap_response(payload)
+        users = data.get("result") or []
+    except DouyinCLIError:
+        return None
+
+    best: Optional[int] = None
+    if isinstance(users, list):
+        for u in users:
+            if not isinstance(u, dict):
+                continue
+            u_nick = str(u.get("nickname") or "").strip()
+            fc = u.get("follower_count")
+            if isinstance(fc, int) and fc >= 0:
+                if u_nick == key:
+                    best = fc
+                    break
+                if best is None and (key.lower() in u_nick.lower() or u_nick.lower() in key.lower()):
+                    best = fc
+    if use_cache:
+        cache_set("author_followers", key, best)
+    return best
+
+
+def fetch_own_follower_count() -> Optional[int]:
+    """Query current authenticated user's public follower count via `user follower-count`."""
+    try:
+        payload = run_cli(["user", "follower-count"], timeout=20)
+        data, _ = unwrap_response(payload)
+        fc = data.get("follower_count")
+        if isinstance(fc, int) and fc >= 0:
+            return fc
+    except DouyinCLIError:
+        return None
+    return None
+
+
+def _is_allowed_shortlink_url(url: str) -> bool:
+    try:
+        parsed = urllib.parse.urlparse(url)
+    except ValueError:
+        return False
+    if parsed.scheme not in ("http", "https"):
+        return False
+    host = (parsed.hostname or "").lower()
+    if not host:
+        return False
+    return any(host == suffix or host.endswith(f".{suffix}") for suffix in ALLOWED_SHORTLINK_HOST_SUFFIXES)
 
 
 def extract_video_id(raw_input: str, allow_network: bool = True) -> str:
-    """Extract numeric Douyin video ID from a numeric ID, canonical URL, or share text containing short link."""
+    """Extract numeric Douyin video ID from a numeric ID, canonical URL, or Douyin share text."""
     text = (raw_input or "").strip()
     if not text:
         raise DouyinCLIError("Empty video input. Provide a Douyin URL, share text, or numeric video ID.")
@@ -410,10 +713,15 @@ def extract_video_id(raw_input: str, allow_network: bool = True) -> str:
         if m:
             return m.group(1)
 
-    # Short link resolution (e.g. https://v.douyin.com/xxxxx/)
+    # Short link resolution restricted to official Douyin domains (blocks SSRF)
     url_match = re.search(r"https?://[^\s\"'<>]+", text)
     if url_match and allow_network:
         url = url_match.group(0).rstrip(".,;!?）)】》」")
+        if not _is_allowed_shortlink_url(url):
+            raise DouyinCLIError(
+                f"Refusing to follow non-Douyin short link host for safety: {sanitize_text(url)}. "
+                "Provide a douyin.com / v.douyin.com / iesdouyin.com link or numeric video ID."
+            )
         req = urllib.request.Request(
             url,
             headers={
@@ -481,18 +789,25 @@ class Anonymizer:
 
 
 def sanitize_text(text: str) -> str:
-    """Strip local home paths, OS username, tokens, cookies, open_ids, and secrets before sharing."""
+    """Strip local home paths, OS username, tokens, cookies, open_ids, JWTs, keys, emails & phones."""
     if not text:
         return ""
     out = str(text)
 
-    # 1. Strip dynamic current user home path and username
+    # 1. Strip PEM private key blocks
+    out = re.sub(
+        r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----",
+        "<REDACTED_PRIVATE_KEY>",
+        out,
+    )
+
+    # 2. Strip dynamic current user home path
     home = str(Path.home())
     if home and len(home) > 1:
         out = out.replace(home, "~")
         out = out.replace(home.replace("\\", "/"), "~")
 
-    # 2. Strip generic macOS / Linux / Windows home paths
+    # 3. Strip generic macOS / Linux / Windows home paths
     _mac_home_re = "/" + "Users" + r"/[^/\s\"'<>:]+"
     _lin_home_re = "/" + "home" + r"/[^/\s\"'<>:]+"
     _win_home_re = r"[A-Za-z]:\\" + "Users" + r"\\[^\\\s\"'<>:]+"
@@ -502,7 +817,7 @@ def sanitize_text(text: str) -> str:
     out = re.sub(_win_home_re, "~", out)
     out = re.sub(_win_slash_re, "~", out)
 
-    # 3. Strip current OS username if standalone token (avoid masking short 1-2 char names)
+    # 4. Strip current OS username if standalone token (avoid masking short 1-3 char names)
     try:
         user = getpass.getuser()
     except Exception:
@@ -510,8 +825,10 @@ def sanitize_text(text: str) -> str:
     if user and len(user) >= 4:
         out = re.sub(rf"\b{re.escape(user)}\b", "<USER>", out, flags=re.IGNORECASE)
 
-    # 4. Strip Douyin sec_uid / open_id / UUID tokens / API keys / Cookies
+    # 5. Strip Douyin sec_uid, standalone _000 open_id, JWTs, API keys, UUIDs, key=val secrets
     out = re.sub(r"MS4wLjABAAAA[A-Za-z0-9_\-]{12,}", "<REDACTED_SEC_UID>", out)
+    out = re.sub(r"(?<![A-Za-z0-9_])_000[A-Za-z0-9_\-]{18,}\b", "<REDACTED_OPEN_ID>", out)
+    out = re.sub(r"\beyJ[A-Za-z0-9_\-]{8,}\.eyJ[A-Za-z0-9_\-]{8,}\.[A-Za-z0-9_\-]{8,}\b", "<REDACTED_JWT>", out)
     out = re.sub(
         r"((?:open_id|OpenId|OpenUid|open_uid|client_secret|access_token|refresh_token|authorization|cookie|token|api_key|secret)[\"'\s:=]+)([^\s,\"'}{;\].]{6,})",
         r"\1<REDACTED>",
@@ -519,7 +836,11 @@ def sanitize_text(text: str) -> str:
         flags=re.IGNORECASE,
     )
     out = re.sub(r"\bBearer\s+[A-Za-z0-9._\-]{8,}", "Bearer <REDACTED>", out, flags=re.IGNORECASE)
-    out = re.sub(r"\b(?:sk|pk|ghp|gho|ghu|ghs|ghr|xoxb|xoxp)-[A-Za-z0-9_\-]{10,}\b", "<REDACTED_KEY>", out)
+    out = re.sub(
+        r"\b(?:github_pat_[A-Za-z0-9_]{16,}|(?:sk|pk|ghp|gho|ghu|ghs|ghr|xoxb|xoxp)-[A-Za-z0-9_\-]{10,}|AKIA[0-9A-Z]{16})\b",
+        "<REDACTED_KEY>",
+        out,
+    )
     out = re.sub(
         r"\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b",
         "<REDACTED_UUID>",
@@ -547,7 +868,7 @@ def extract_hashtags_and_terms(texts: Iterable[str]) -> List[Tuple[str, int]]:
 
     def _add(raw_term: str, weight: int) -> None:
         key_l = raw_term.lower()
-        if key_l in stopwords:
+        if key_l in stopwords or len(raw_term) < 2:
             return
         if key_l not in canonical:
             canonical[key_l] = raw_term
@@ -556,21 +877,23 @@ def extract_hashtags_and_terms(texts: Iterable[str]) -> List[Tuple[str, int]]:
     for text in texts:
         if not text:
             continue
+        clean, _ = strip_invisible_chars(text)
         # Prioritize explicit #hashtags
-        for tag in re.findall(r"#([\u4e00-\u9fffA-Za-z0-9_\-]{2,18})", text):
-            norm = tag.strip()
-            _add(norm, 3)
+        for tag in re.findall(r"#([\u4e00-\u9fffA-Za-z0-9_\-]{2,18})", clean):
+            _add(tag.strip(), 3)
 
         # Extract meaningful English/alphanumeric terms (e.g. CLI, Python, Notion, AI)
-        for token in re.findall(r"\b[A-Za-z][A-Za-z0-9+\-]{1,15}\b", text):
+        for token in re.findall(r"\b[A-Za-z][A-Za-z0-9+\-]{1,15}\b", clean):
             display = token.upper() if len(token) <= 3 else token
             _add(display, 2)
 
-        # Extract short Chinese phrases split by punctuation
-        cleaned = re.sub(r"#[\u4e00-\u9fffA-Za-z0-9_\-]+", " ", text)
-        for seg in re.findall(r"[\u4e00-\u9fff]{2,6}", cleaned):
-            if len(seg) <= 5:
+        # Extract Chinese segments without silently discarding medium phrases
+        cleaned = re.sub(r"#[\u4e00-\u9fffA-Za-z0-9_\-]+", " ", clean)
+        for seg in re.findall(r"[\u4e00-\u9fff]{2,12}", cleaned):
+            if 2 <= len(seg) <= 5:
                 _add(seg, 1)
+            elif len(seg) <= 8:
+                _add(seg[:4], 1)
 
     ranked = sorted(
         ((canonical[k], v) for k, v in counts.items()),

@@ -1,114 +1,121 @@
-# 6 大核心功能组合详表（Combos Reference）
+# 7 大核心功能组合详表（Combos Reference v2.0）
 
-所有脚本均位于 `scripts/`，纯 Python 3 标准库实现，零 `pip install`，均支持 `--demo`（读取 `data/demo-sample.json`）与 `--json`（便于上层 Agent 二次编排）。
+所有脚本位于 `scripts/`，纯 Python 3.9+ 标准库实现，零 `pip install`，均可通过统一入口 `python3 scripts/dy.py <子命令>` 或直接执行对应脚本调用，全面支持 `--demo`（离线体验）与 `--json`（结构化编排）。独立只读查询默认启用 3–4 线程并发与 15 分钟本地 TTL 缓存（可用 `--no-cache` 绕过）。
 
 ---
 
-## 组合 1：低粉黑马爆款雷达 + 评论区痛点挖掘（`scripts/viral_radar.py`）
+## 组合 0：环境与权限一键体检（`scripts/doctor.py` / `dy.py doctor`）
 
-- **底层 CLI 链路**：`search all` → 批量 `video get`（<=20/批）→ `search users` 反查粉丝数 → Top N 调 `comment list`
-- **核心算法**：
-  - `赞粉比 = 点赞数 / 作者粉丝数`（精准剔除靠几十万老粉躺赢的大号，锁定低粉破圈黑马）
-  - `藏赞比 = 收藏数 / 点赞数`（>= 35% 标记高收藏干货）
-  - 评论区自动筛出高频问句与痛点词（怎么/如何/请问/为什么/求/报错/区别等）
+- 检查本机 OS / Python / `gh` / `douyin-open-cli` 路径与版本、Access Token 状态与过期时间、缺失 Scope，并直接输出 7 大工作流可用性矩阵。
+- 可追加 `--check-update` 检测官方 CLI 新版（Windows 会自动提示使用 `install.ps1 -Force -AddToPath` 而非 `self update`）。
+
+```bash
+python3 scripts/dy.py doctor
+python3 scripts/dy.py doctor --check-update --json
+```
+
+---
+
+## 组合 1：低粉黑马视频 / 图文雷达 + 增量监控 + 二创简报（`scripts/viral_radar.py` / `dy.py radar`）
+
+- **底层 CLI 链路**：`search all`（支持 `--duration` 时长筛选）或 `search image-text`（图文赛道）→ 并发批量 `video get` → 并发 `search users`（带 TTL 缓存）→ Top N 并发 `comment list`
+- **新增 v2.0 能力**：
+  - `--duration {0,1~5,5~10000}`：精准区隔 1 分钟快口播、1–5 分钟深度科普与 5 分钟以上长视频；
+  - `--media-type image-text`：直接扫描抖音图文赛道高收藏干货；
+  - `--watchlist <名称> [--new-only]`：有状态跨日增量监控，自动标记 `[NEW]` 新冒头黑马与 `[SURGING +xxx]` 正在爬坡的爆款；
+  - `--export-brief <路径>`：直接输出反抄袭二创选题简报，把 Top 3 切角 + 评论区高频痛点压成开拍框架。
 - **常用命令**：
   ```bash
-  # 离线体验
-  python3 scripts/viral_radar.py --demo
-
-  # 真机实测（开启 --anonymize 适合直接截屏或发文章）
-  python3 scripts/viral_radar.py --keyword "AI工作流" --days 7 --count 15 --with-comments 3 --anonymize
+  python3 scripts/dy.py radar --demo
+  python3 scripts/dy.py radar --demo --media-type image-text
+  python3 scripts/dy.py radar --keyword "AI工作流" --days 7 --duration 1~5 --watchlist ai-daily --new-only --anonymize --export-brief outputs/ai-brief.md
   ```
 
 ---
 
-## 组合 2：丢链接全维爆款解剖（`scripts/video_autopsy.py`）
+## 组合 2：丢链接全维并发爆款解剖（`scripts/video_autopsy.py` / `dy.py autopsy`）
 
-- **底层 CLI 链路**：URL/口令/短链 302 解析出数字 ID → `video get` → `search users` → `video text` → 分页 `comment list`
-- **输出结构**：
-  1. 四维互动与传播比值表（赞/藏/评/转 + 赞粉比/藏赞比/评赞比/转赞比）
-  2. 传播机制诊断（破圈黑马 / 实用资料型 / 争议讨论型 / 社交裂变型）
-  3. 原始文案 + 服务端提取的口播/内容文本（`high_quality_text`，若为空如实标注原因）
-  4. 高赞 Top 评论 + 观众高频追问（可直接做成下一条拆解或答疑选题）
+- **底层 CLI 链路**：白名单域名短链 302 解析（防 SSRF）→ `video get` → **三路并发** `video text` + 分页 `comment list` + `search users`
+- **v2.0 升级**：真机耗时从 ~22 秒压至 ~6–8 秒；`--anonymize` 同步清洗评论正文中的 `@提及`；支持 `--export-brief <路径>` 直接生成二创结构简报；外部文本与评论均套随机 `nonce` 数据围栏。
 - **常用命令**：
   ```bash
-  # 离线体验
-  python3 scripts/video_autopsy.py --demo
-
-  # 丢任意抖音链接、v.douyin.com 分享口令或 19 位数字 ID
-  python3 scripts/video_autopsy.py --input "https://www.douyin.com/video/7900000000000000101" --comments 50 --anonymize
+  python3 scripts/dy.py autopsy --demo --anonymize --export-brief outputs/autopsy-brief.md
+  python3 scripts/dy.py autopsy --input "https://www.douyin.com/video/7900000000000000101" --comments 50 --anonymize
   ```
 
 ---
 
-## 组合 3：吃灰收藏夹免下载救援（`scripts/favorites_rescue.py`）
+## 组合 3：吃灰收藏夹免下载并发救援（`scripts/favorites_rescue.py` / `dy.py rescue`）
 
-- **底层 CLI 链路**：`user favorites`（微秒级 Cursor 串行分页）→ 抽样 `video text` 提取摘要 → 本地规则聚类
-- **核心价值**：不下载任何视频文件、不占本地硬盘，把积灰收藏夹变成带可点击原链的结构化 Markdown 知识清单。
+- **底层 CLI 链路**：`user favorites`（微秒级 Cursor 串行分页）→ **并发** `video text`（带 TTL 缓存）→ 主题聚类
+- **v2.0 升级**：10 条口播提取从 ~50 秒压至 ~15 秒；新增 `--keyword <词>` 可从几百条收藏里定向捞出某个主题的干货清单。
 - **常用命令**：
   ```bash
-  # 离线体验
-  python3 scripts/favorites_rescue.py --demo
-
-  # 拉取最近 30 条收藏，对前 10 条提取口播要点并保存为 Markdown
-  python3 scripts/favorites_rescue.py --limit 30 --with-text 10 --out outputs/favorites-digest.md
+  python3 scripts/dy.py rescue --demo --keyword "AI"
+  python3 scripts/dy.py rescue --limit 30 --with-text 10 --out outputs/favorites-digest.md
   ```
 
 ---
 
-## 组合 4：评论区防注入 & 敏感词安全守护（`scripts/comment_guard.py`）
+## 组合 4：评论区 8 类纵深防注入 & 敏感词安全守护（`scripts/comment_guard.py` / `dy.py guard`）
 
-- **底层 CLI 链路**：`user profile`（识别自己）→ `video list --count 1`（或指定 `--video-id`）→ `comment list` → `comment reply-list` 防重回
-- **三层安全防线**：
-  1. **防重回**：查 `comment reply-list`，已由作者回复的自动标 `SKIP_REPLIED`；
-  2. **入站防注入 + 人工接管**：识别中英提示词注入（`BLOCK_INJECTION`）及版权/合作/金钱/隐私等敏感话题（`HANDOFF_HUMAN`）；
-  3. **出站合规防火墙**：校验 `--draft-reply` 是否包含站外引流词、广告法极限词、手机号/邮箱/密钥泄露，且**仅生成 `--dry-run` 预检命令**，绝不自动批量发送。
+- **底层 CLI 链路**：`user profile`（识别本人）→ `video list` → 分页 `comment list` → **并发** `comment reply-list` 防重回
+- **纵深防线**：
+  1. **隐写剥离 + 昵称/正文双扫**：先剥除零宽字符、双向覆盖与 Unicode Tag 隐写，再同时扫描评论者昵称与正文 8 类攻击（指令覆写、伪造系统标签、套取提示词/资产、命令劫持、编码绕过、探测 AI 探针、借刀杀人复读、白嫖算力）；
+  2. **沉默防暴露铁律**：命中即 `QUARANTINE_INJECTION` 隔离打码，**零回复**（绝不礼貌拒绝自曝 AI 机器人）；
+  3. **防重回零静默降级**：身份获取失败或某条 `reply-list` 失败时显式告警，绝不静默误判 `SAFE`；
+  4. **跨平台 `--dry-run`**：支持 `--shell posix` 与 `--shell powershell`（UTF-8 无 BOM `--text-file`），永不自动发评。
 - **常用命令**：
   ```bash
-  # 离线体验 + 测试一条踩雷草稿
-  python3 scripts/comment_guard.py --demo --draft-reply "谢谢支持，欢迎一起讨论交流"
-  python3 scripts/comment_guard.py --demo --draft-reply "评论区回复666加我微信领全网第一资料"
-
-  # 巡检自己最新作品的评论区（只读 + 生成 dry-run 命令）
-  python3 scripts/comment_guard.py --limit 30 --check-reply-dup
+  python3 scripts/dy.py guard --demo --draft-reply "谢谢支持，欢迎一起讨论"
+  python3 scripts/dy.py guard --demo --draft-reply "评论区回复666加我微信领全网第一资料"
+  python3 scripts/dy.py guard --limit 30 --check-reply-dup --shell powershell
   ```
 
 ---
 
-## 组合 5：个人刷屏照妖镜 + 「今日抖音」速览（`scripts/mirror_digest.py`）
+## 组合 5：全维刷屏照妖镜 + 「今日抖音」纯文字速览（`scripts/mirror_digest.py` / `dy.py mirror`）
 
 - **底层 CLI 链路**：
-  - `mirror` 模式：`history video`（毫秒）+ `user likes`（毫秒）+ `user favorites`（微秒）+ `user following`（秒）
-  - `digest` 模式：自动提炼高频兴趣词 → `search all --publish-time 1 --sort-type 1` → `video text` 纯文字速读
-- **输出价值**：一面镜子照出刷屏高峰时段、看了不赞纯划水比例与幽灵关注名单；再把最关心的 3 个主题压缩成 3 分钟可读完的纯文字日报。
+  - `mirror` 模式：**并发拉取** `history video`（毫秒）+ `user likes`（毫秒）+ `user favorites`（微秒）+ `user following`（秒）+ **`history search`（搜索历史词）+ `history live`（直播停留记录）+ `user mutuals`（互关同行池）**；
+  - `digest` 模式：融合观看/收藏/搜索词提炼高频兴趣 → **并发** `search all` + **并发** `video text` 压缩成 3 分钟纯文字日报（支持 `--out` 保存）。
 - **常用命令**：
   ```bash
-  # 离线完整体验
-  python3 scripts/mirror_digest.py --demo
-
-  # 只看个人刷屏行为体检
-  python3 scripts/mirror_digest.py --mode mirror --history-limit 60 --anonymize
-
-  # 只看自定义主题的今日纯文字速览
-  python3 scripts/mirror_digest.py --mode digest --topics "AI工作流,独立开发,效率工具"
+  python3 scripts/dy.py mirror --demo
+  python3 scripts/dy.py mirror --mode mirror --history-limit 60 --anonymize
+  python3 scripts/dy.py mirror --mode digest --topics "AI工作流,独立开发,效率工具" --out outputs/today-douyin.md
   ```
 
 ---
 
-## 组合 6：自己作品四象限复盘 & 私密预演投稿助手（`scripts/works_review.py`）
+## 组合 6：自己作品四象限 / 赞粉比 / 二次起量复盘 & 非公开预演投稿（`scripts/works_review.py`）
 
-- **底层 CLI 链路**：
-  - `review`：`video list`（毫秒级分页）→ 计算藏赞比/评赞比/转赞比 → 四象限分类（资料收藏型 / 转发裂变型 / 讨论争议型 / 情绪共鸣型）+ 可选 CSV 导出；
-  - `publish-prep`：本地视频体积 & 标题合规检查 → 强制锁定 `private_status: 1`（仅自己可见）→ 输出分步 `--dry-run` 预演命令。
+- **`review`（`dy.py review`）**：
+  - 并发调用 `video list` + **`user follower-count`**，首次补齐自己每条作品的**赞粉比**；
+  - 新增 **`--track`** 跨日增速追踪（落盘 `~/.local/state/douyin-cli-copilot/works-history.jsonl`），自动算出 `Δ赞/Δ藏` 并标出「二次起量」黑马；支持 `--csv` 导出。
+- **`publish-prep`（`dy.py publish-prep`）**：
+  - 专用 1000 字视频标题合规审校（不再误套 300 字评论回复限制），**标题不合规时硬阻断，拒绝生成上传与投稿命令**；
+  - 严格锁死 `--visibility private`（`private_status: 1`）或 `friends`（`private_status: 2`），拒绝静默公开；支持 `--publish-way video|slides`、`--download allow|disallow` 与 `--shell powershell` 无 BOM `@publish.json` 模板。
 - **常用命令**：
   ```bash
-  # 离线复盘与私密投稿预演
-  python3 scripts/works_review.py review --demo
-  python3 scripts/works_review.py publish-prep --demo
-
-  # 真机复盘最近 20 条作品并导出 CSV
-  python3 scripts/works_review.py review --count 20 --csv outputs/my-works.csv
-
-  # 准备私密预演投稿方案（强制 --visibility private）
-  python3 scripts/works_review.py publish-prep --video ./outputs/cut.mp4 --cover ./outputs/cover.png --title "标题 #话题" --visibility private
+  python3 scripts/dy.py review --demo
+  python3 scripts/dy.py review --count 20 --track --csv outputs/my-works.csv
+  python3 scripts/dy.py publish-prep --video ./outputs/cut.mp4 --cover ./outputs/cover.png --title "标题 #话题" --visibility private --download disallow
   ```
+
+---
+
+## 组合 7：官方 AI 分身 & 自建 Agent 分身驾驶舱（`scripts/avatar_studio.py` / `dy.py avatar`）
+
+覆盖官方 `douyin-open-cli` 另一半高阶能力（`avatar` + `high-code-avatar`），全部只读或预演，绝不静默开通场景或上传代码：
+
+1. **`status`**：并发汇总在线人设（`avatar profile get`）、三大场景（评论 / AI 聊天 / 私聊）开关与内外部运行时（`avatar biz list`）、音色生成状态（`avatar voice query`，按官方规则自动隐去内部 `voice_id`）及自建 Agent 部署状态（`high-code-avatar get` + `publish status` 是否 `DEPLOYED`）。
+2. **`draft-persona`**：读取自己高赞/高收藏代表作，提炼干净合规的分身人设草稿，生成 `avatar profile update` 与 `avatar create --async-generate-profile=false` 的 `--dry-run` 命令。
+3. **`agent-check`**：上传自建 Agent ZIP 前执行硬体检——校验合法 ZIP、官方 **20 MiB** 硬上限、路径穿越检查，并**递归扫描包内文件是否存在 `.env` / `.git` / 私钥 / API Key / JWT 泄密**，一旦命中即硬阻断，通过后再输出 4 步 `code upload → publish start → publish status (DEPLOYED) → biz runtime update` 预演命令。
+
+```bash
+python3 scripts/dy.py avatar status --demo
+python3 scripts/dy.py avatar draft-persona --demo
+python3 scripts/dy.py avatar agent-check --demo
+python3 scripts/dy.py avatar agent-check --zip ./dist/my-agent.zip --biz-id format
+```

@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
-"""Combo 5: Personal scrolling behavior mirror + 'Today on Douyin' text digest (stdlib only)."""
+"""Combo 5: Full-dimension personal scrolling mirror + 'Today on Douyin' text digest (stdlib only)."""
 
 from __future__ import annotations
 
 import argparse
 import datetime as dt
 import json
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from typing import Any, Dict, List, Set, Tuple
 
 from dy_common import (
@@ -21,10 +24,12 @@ from dy_common import (
     normalize_pack_item,
     normalize_search_item,
     normalize_ts_to_sec,
+    parallel_map,
     print_error_and_exit,
     run_cli,
     safe_ratio,
     unwrap_response,
+    wrap_untrusted_data,
 )
 
 
@@ -125,7 +130,7 @@ def _fetch_following_live(limit: int = 40) -> List[Dict[str, Any]]:
             if not isinstance(uinfo, dict):
                 continue
             oid = str(uinfo.get("OpenId") or "")
-            nick = str(uinfo.get("Nickname") or "未知账号").strip() or "未知账号"
+            nick = clean_one_line(str(uinfo.get("Nickname") or "未知账号"), 40) or "未知账号"
             key = oid or nick
             if key in seen:
                 continue
@@ -151,6 +156,79 @@ def _fetch_following_live(limit: int = 40) -> List[Dict[str, Any]]:
     return users[:limit]
 
 
+def _fetch_search_history_live(days: int = 7, limit: int = 20) -> List[Dict[str, Any]]:
+    """Fetch recent search history terms using Unix-second time window (graceful degrade)."""
+    end_sec = int(time.time())
+    start_sec = max(1, end_sec - days * 86400)
+    try:
+        payload = run_cli(
+            [
+                "history",
+                "search",
+                "--start-time",
+                str(start_sec),
+                "--end-time",
+                str(end_sec),
+                "--count",
+                str(limit),
+            ],
+            timeout=20,
+        )
+        data, _ = unwrap_response(payload)
+        raw = data.get("user_history_words") or data.get("words") or data.get("list") or []
+        out: List[Dict[str, Any]] = []
+        if isinstance(raw, list):
+            for entry in raw[:limit]:
+                if isinstance(entry, str) and entry.strip():
+                    out.append({"word": clean_one_line(entry, 40), "time": 0})
+                elif isinstance(entry, dict):
+                    w = str(entry.get("word") or entry.get("query") or entry.get("keyword") or "").strip()
+                    if w:
+                        t = normalize_ts_to_sec(entry.get("time") or entry.get("create_time") or entry.get("timestamp"))
+                        out.append({"word": clean_one_line(w, 40), "time": t})
+        return out
+    except DouyinCLIError:
+        return []
+
+
+def _fetch_live_history_live(limit: int = 10) -> List[Dict[str, Any]]:
+    """Fetch recent live-room watch history (count 1-20, graceful degrade)."""
+    try:
+        payload = run_cli(["history", "live", "--count", str(min(20, max(1, limit))), "--cursor", "0"], timeout=20)
+        data, _ = unwrap_response(payload)
+        raw = data.get("list") or data.get("records") or data.get("rooms") or data.get("watch_records") or []
+        out: List[Dict[str, Any]] = []
+        if isinstance(raw, list):
+            for entry in raw[:limit]:
+                if not isinstance(entry, dict):
+                    continue
+                room = entry.get("room") if isinstance(entry.get("room"), dict) else entry
+                title = clean_one_line(str(room.get("title") or room.get("room_title") or "直播间"), 50)
+                anchor = clean_one_line(str(room.get("anchor_nickname") or room.get("nickname") or "未知主播"), 30)
+                wt = normalize_ts_to_sec(entry.get("watch_time") or entry.get("create_time") or room.get("watch_time"))
+                out.append({"title": title, "anchor": anchor, "watched_at": format_ts(wt) if wt else "-"})
+        return out
+    except DouyinCLIError:
+        return []
+
+
+def _fetch_mutuals_live(limit: int = 20) -> Dict[str, Any]:
+    """Fetch mutual-follow count & visible peers (respecting official privacy placeholders)."""
+    try:
+        payload = run_cli(["user", "mutuals", "--count", str(limit), "--offset", "0"], timeout=20)
+        data, _ = unwrap_response(payload)
+        raw_list = data.get("list") or []
+        total = int(data.get("total") or len(raw_list))
+        visible = [
+            clean_one_line(str(u.get("nickname") or ""), 30)
+            for u in raw_list
+            if isinstance(u, dict) and str(u.get("nickname") or "").strip()
+        ]
+        return {"total": total, "visible_count": len(visible), "visible_sample": visible[:8]}
+    except DouyinCLIError:
+        return {"total": 0, "visible_count": 0, "visible_sample": []}
+
+
 def _bucket_hour(hour: int) -> str:
     if 6 <= hour <= 11:
         return "早晨 (06-11)"
@@ -167,6 +245,9 @@ def _build_mirror(
     likes: List[Dict[str, Any]],
     favorites: List[Dict[str, Any]],
     following: List[Dict[str, Any]],
+    search_history: List[Dict[str, Any]],
+    live_history: List[Dict[str, Any]],
+    mutuals: Dict[str, Any],
     anonymizer: Anonymizer,
 ) -> Dict[str, Any]:
     liked_ids = {x["video_id"] for x in likes if x["video_id"]}
@@ -225,7 +306,19 @@ def _build_mirror(
                 }
             )
 
-    top_terms = extract_hashtags_and_terms([x["desc"] for x in history + favorites])[:8]
+    top_terms = extract_hashtags_and_terms(
+        [x["desc"] for x in history + favorites] + [s["word"] for s in search_history]
+    )[:8]
+
+    live_clean = [
+        {
+            "title": x["title"],
+            "anchor": anonymizer.author(x["anchor"]),
+            "watched_at": x["watched_at"],
+        }
+        for x in live_history[:6]
+    ]
+    mutual_sample = [anonymizer.author(n) for n in (mutuals.get("visible_sample") or [])]
 
     return {
         "history_sampled": len(history),
@@ -241,6 +334,14 @@ def _build_mirror(
         "ghost_following_count": len(ghost_following),
         "ghost_following_sample": ghost_following[:8],
         "top_interest_terms": [{"term": t, "score": s} for t, s in top_terms],
+        "recent_search_words": [s["word"] for s in search_history[:10]],
+        "live_history_count": len(live_history),
+        "live_history_sample": live_clean,
+        "mutuals": {
+            "total": int(mutuals.get("total") or 0),
+            "visible_count": int(mutuals.get("visible_count") or 0),
+            "visible_sample": mutual_sample,
+        },
     }
 
 
@@ -249,20 +350,20 @@ def _build_digest(
     demo_mode: bool,
     demo_data: Dict[str, Any],
     anonymizer: Anonymizer,
+    use_cache: bool = True,
 ) -> List[Dict[str, Any]]:
-    sections: List[Dict[str, Any]] = []
     if not topics:
         topics = ["效率工具", "AI工作流"]
 
-    for kw in topics:
-        picked: List[Dict[str, Any]] = []
-        window_used = 1
-        if demo_mode:
-            raw = [normalize_search_item(x) for x in (demo_data.get("search_results") or [])]
+    if demo_mode:
+        sections: List[Dict[str, Any]] = []
+        raw = [normalize_search_item(x) for x in (demo_data.get("search_results") or [])]
+        demo_texts = demo_data.get("video_texts") or {}
+        for kw in topics:
             candidates = [x for x in raw if x and (kw.lower() in x["desc"].lower() or len(topics) == 1)]
             if not candidates:
                 candidates = [x for x in raw if x][:2]
-            demo_texts = demo_data.get("video_texts") or {}
+            picked = []
             for c in candidates[:2]:
                 txt = str(demo_texts.get(c["video_id"]) or "").strip()
                 picked.append(
@@ -276,42 +377,63 @@ def _build_digest(
                         "brief_source": "video_text" if txt else "desc",
                     }
                 )
-        else:
-            raw_items: List[Dict[str, Any]] = []
-            for win in (1, 7):
-                try:
-                    payload = run_cli(
-                        ["search", "all", "--keyword", kw, "--publish-time", str(win), "--sort-type", "1", "--count", "5"],
-                        timeout=25,
-                    )
-                    data, _ = unwrap_response(payload)
-                    parsed = [normalize_search_item(x) for x in (data.get("result") or [])]
-                    raw_items = [x for x in parsed if x is not None]
-                    if raw_items:
-                        window_used = win
-                        break
-                except DouyinCLIError:
-                    continue
+            sections.append({"topic": kw, "window_days": 1, "items": picked})
+        return sections
 
-            raw_items.sort(key=lambda x: -x["digg_count"])
-            for c in raw_items[:2]:
-                txt = ""
-                try:
-                    txt = fetch_video_text(c["video_id"])
-                except DouyinCLIError:
-                    txt = ""
-                picked.append(
-                    {
-                        "video_id": c["video_id"],
-                        "title": clean_one_line(c["title"], 64),
-                        "author": anonymizer.author(c["author_name"]),
-                        "digg_count": c["digg_count"],
-                        "url": c["share_url"],
-                        "brief": clean_one_line(txt or c["desc"], 160),
-                        "brief_source": "video_text" if txt else "desc",
-                    }
+    def _search_topic(kw: str) -> Tuple[str, int, List[Dict[str, Any]]]:
+        raw_items: List[Dict[str, Any]] = []
+        window_used = 1
+        for win in (1, 7):
+            try:
+                payload = run_cli(
+                    ["search", "all", "--keyword", kw, "--publish-time", str(win), "--sort-type", "1", "--count", "5"],
+                    timeout=25,
                 )
+                data, _ = unwrap_response(payload)
+                parsed = [normalize_search_item(x) for x in (data.get("result") or [])]
+                raw_items = [x for x in parsed if x is not None]
+                if raw_items:
+                    window_used = win
+                    break
+            except DouyinCLIError:
+                continue
+        raw_items.sort(key=lambda x: -x["digg_count"])
+        return kw, window_used, raw_items[:2]
 
+    topic_results = parallel_map(_search_topic, topics, max_workers=3)
+
+    # Deduplicate video_ids and extract video_text concurrently
+    unique_vids: List[str] = []
+    for _, _, items in topic_results:
+        for c in items:
+            if c["video_id"] and c["video_id"] not in unique_vids:
+                unique_vids.append(c["video_id"])
+
+    def _safe_text(vid: str) -> str:
+        try:
+            return fetch_video_text(vid, use_cache=use_cache)
+        except DouyinCLIError:
+            return ""
+
+    texts = parallel_map(_safe_text, unique_vids, max_workers=4)
+    text_map = dict(zip(unique_vids, texts))
+
+    sections = []
+    for kw, window_used, items in topic_results:
+        picked = []
+        for c in items:
+            txt = text_map.get(c["video_id"], "")
+            picked.append(
+                {
+                    "video_id": c["video_id"],
+                    "title": clean_one_line(c["title"], 64),
+                    "author": anonymizer.author(c["author_name"]),
+                    "digg_count": c["digg_count"],
+                    "url": c["share_url"],
+                    "brief": clean_one_line(txt or c["desc"], 160),
+                    "brief_source": "video_text" if txt else "desc",
+                }
+            )
         sections.append({"topic": kw, "window_days": window_used, "items": picked})
 
     return sections
@@ -319,6 +441,7 @@ def _build_digest(
 
 def run_mirror_digest(args: argparse.Namespace) -> Dict[str, Any]:
     anonymizer = Anonymizer(enabled=args.anonymize)
+    use_cache = not getattr(args, "no_cache", False)
     demo_data = load_demo_data() if args.demo else {}
 
     if args.demo:
@@ -341,14 +464,50 @@ def run_mirror_digest(args: argparse.Namespace) -> Dict[str, Any]:
                     "followed_at": format_ts(ct[idx], "%Y-%m-%d") if idx < len(ct) else "-",
                 }
             )
+        search_history = list(demo_data.get("history_search") or [])
+        live_history = [
+            {
+                "title": str(x.get("title") or "直播间"),
+                "anchor": str(x.get("anchor_nickname") or "未知主播"),
+                "watched_at": format_ts(x.get("watch_time")),
+            }
+            for x in (demo_data.get("history_live") or [])
+        ]
+        raw_mut = demo_data.get("mutuals") or {}
+        vis = [u["nickname"] for u in (raw_mut.get("list") or []) if isinstance(u, dict) and u.get("nickname")]
+        mutuals = {"total": int(raw_mut.get("total") or len(vis)), "visible_count": len(vis), "visible_sample": vis}
     else:
-        history, date_map = _fetch_history_live(args.history_limit)
-        likes = _fetch_likes_live(30) if args.mode in ("mirror", "both") else []
-        favorites = _fetch_favorites_live(30)
-        following = _fetch_following_live(40) if args.mode in ("mirror", "both") else []
+        need_mirror = args.mode in ("mirror", "both")
+        # Run independent live history/profile reads concurrently (3-4x faster)
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            f_hist = pool.submit(_fetch_history_live, args.history_limit)
+            f_fav = pool.submit(_fetch_favorites_live, 30)
+            f_likes = pool.submit(_fetch_likes_live, 30) if need_mirror else None
+            f_follow = pool.submit(_fetch_following_live, 40) if need_mirror else None
+            f_search = pool.submit(_fetch_search_history_live, 7, 20)
+            f_live = pool.submit(_fetch_live_history_live, 10) if need_mirror else None
+            f_mut = pool.submit(_fetch_mutuals_live, 20) if need_mirror else None
+
+            history, date_map = f_hist.result()
+            favorites = f_fav.result()
+            likes = f_likes.result() if f_likes else []
+            following = f_follow.result() if f_follow else []
+            search_history = f_search.result()
+            live_history = f_live.result() if f_live else []
+            mutuals = f_mut.result() if f_mut else {"total": 0, "visible_count": 0, "visible_sample": []}
 
     mirror = (
-        _build_mirror(history, date_map, likes, favorites, following, anonymizer)
+        _build_mirror(
+            history,
+            date_map,
+            likes,
+            favorites,
+            following,
+            search_history,
+            live_history,
+            mutuals,
+            anonymizer,
+        )
         if args.mode in ("mirror", "both")
         else None
     )
@@ -358,9 +517,11 @@ def run_mirror_digest(args: argparse.Namespace) -> Dict[str, Any]:
         if args.topics:
             topic_list = [t.strip() for t in args.topics.split(",") if t.strip()][: args.digest_topics]
         else:
-            terms = extract_hashtags_and_terms([x["desc"] for x in history + favorites])
+            terms = extract_hashtags_and_terms(
+                [x["desc"] for x in history + favorites] + [s["word"] for s in search_history]
+            )
             topic_list = [t for t, _ in terms[: args.digest_topics]]
-        digest = _build_digest(topic_list, args.demo, demo_data, anonymizer)
+        digest = _build_digest(topic_list, args.demo, demo_data, anonymizer, use_cache=use_cache)
 
     return {
         "mode": "demo" if args.demo else "live",
@@ -376,11 +537,11 @@ def render_markdown(rep: Dict[str, Any]) -> str:
 
     m = rep.get("mirror")
     if m:
-        lines.append("## 一、个人刷屏照妖镜")
+        lines.append("## 一、个人刷屏照妖镜（全维行为体检）")
         lines.append("")
         lines.append(
             f"- 抽样样本：最近观看 **{m['history_sampled']}** 条 | 喜欢 {m['likes_sampled']} 条 | "
-            f"收藏 {m['favorites_sampled']} 条 | 关注 {m['following_sampled']} 人"
+            f"收藏 {m['favorites_sampled']} 条 | 关注 {m['following_sampled']} 人 | 直播记录 {m['live_history_count']} 条"
         )
         lines.append(
             f"- **看了不赞率**：{format_pct(m['watched_not_liked_ratio'])} ({m['watched_not_liked_count']}/{m['history_sampled']}) | "
@@ -402,6 +563,26 @@ def render_markdown(rep: Dict[str, Any]) -> str:
             lines.append("")
             lines.append(f"### 你真正把时间花在了哪些主题上\n\n{terms_str}")
 
+        if m.get("recent_search_words"):
+            sw = " / ".join(f"`{w}`" for w in m["recent_search_words"])
+            lines.append("")
+            lines.append(f"### 最近主动搜索过的词（`history search`）\n\n{sw}")
+
+        if m.get("live_history_sample"):
+            lines.append("")
+            lines.append(f"### 最近看过的直播间（`history live`，抽样 {m['live_history_count']} 场）")
+            for lv in m["live_history_sample"]:
+                lines.append(f"- {lv['anchor']}：《{lv['title']}》（{lv['watched_at']}）")
+
+        mut = m.get("mutuals") or {}
+        if mut.get("total", 0) > 0:
+            vis_str = "、".join(mut.get("visible_sample") or []) or "（其余为未授权同应用的隐私占位）"
+            lines.append("")
+            lines.append(
+                f"### 互关同行池（`user mutuals`）：总计 {mut['total']} 人，已授权可见 {mut['visible_count']} 人"
+            )
+            lines.append(f"- 可见样本：{vis_str}")
+
         lines.append("")
         lines.append(f"### 幽灵关注诊断（抽样关注中近况 0 互动：{m['ghost_following_count']} 人）")
         if m["ghost_following_sample"]:
@@ -414,32 +595,37 @@ def render_markdown(rep: Dict[str, Any]) -> str:
     d = rep.get("digest")
     if d is not None:
         lines.extend(["", "## 二、「今日抖音」纯文字速览（免刷信息流）", ""])
+        digest_lines: List[str] = []
         for sec in d:
             win_label = "近 24 小时" if sec["window_days"] == 1 else f"近 {sec['window_days']} 天（24h 无新内容自动放宽）"
-            lines.append(f"### 主题：{sec['topic']}（{win_label}）")
+            digest_lines.append(f"### 主题：{sec['topic']}（{win_label}）")
             if not sec["items"]:
-                lines.append("- 暂未检索到高赞新内容。")
-                lines.append("")
+                digest_lines.append("- 暂未检索到高赞新内容。")
+                digest_lines.append("")
                 continue
             for item in sec["items"]:
                 src = "口播提炼" if item["brief_source"] == "video_text" else "文案摘要"
-                lines.append(
+                digest_lines.append(
                     f"- **[{item['title']}]({item['url']})** — {item['author']} | 赞 {format_num(item['digg_count'])} | `{src}`"
                 )
-                lines.append(f"  - 速读：{item['brief']}")
-            lines.append("")
+                digest_lines.append(f"  - 速读：{item['brief']}")
+            digest_lines.append("")
+        fenced, _ = wrap_untrusted_data("\n".join(digest_lines).strip(), label="untrusted_douyin_digest")
+        lines.append(fenced)
 
     return "\n".join(lines)
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Combo 5: Personal scrolling behavior mirror + 'Today on Douyin' text digest."
+        description="Combo 5: Full-dimension personal scrolling mirror + 'Today on Douyin' text digest."
     )
     parser.add_argument("--mode", choices=["mirror", "digest", "both"], default="both", help="Run mirror, digest, or both")
     parser.add_argument("--history-limit", type=int, default=60, help="Max watch-history entries to scan (default: 60)")
     parser.add_argument("--digest-topics", type=int, default=3, help="Number of auto-extracted topics for digest (default: 3)")
     parser.add_argument("--topics", default="", help="Optional comma-separated custom topics for digest")
+    parser.add_argument("--out", default="", help="Optional file path to save the Markdown/JSON digest")
+    parser.add_argument("--no-cache", action="store_true", help="Bypass 15-minute local TTL cache")
     parser.add_argument("--anonymize", action="store_true", help="Anonymize creator nicknames")
     parser.add_argument("--json", action="store_true", help="Output raw JSON instead of Markdown")
     parser.add_argument("--demo", action="store_true", help="Run with offline synthetic demo data")
@@ -447,10 +633,12 @@ def main() -> None:
 
     try:
         rep = run_mirror_digest(args)
-        if args.json:
-            print(json.dumps(rep, ensure_ascii=False, indent=2))
-        else:
-            print(render_markdown(rep))
+        rendered = json.dumps(rep, ensure_ascii=False, indent=2) if args.json else render_markdown(rep)
+        if args.out:
+            out_path = Path(args.out).expanduser()
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            out_path.write_text(rendered + "\n", encoding="utf-8")
+        print(rendered)
     except Exception as exc:
         print_error_and_exit(exc)
 

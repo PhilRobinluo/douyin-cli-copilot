@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Combo 3: Zero-download Douyin favorites rescue & topic organizer (stdlib only)."""
+"""Combo 3: Zero-download Douyin favorites rescue with parallel text extraction & keyword filter (stdlib only)."""
 
 from __future__ import annotations
 
@@ -18,15 +18,17 @@ from dy_common import (
     format_ts,
     load_demo_data,
     normalize_pack_item,
+    parallel_map,
     print_error_and_exit,
     run_cli,
     unwrap_response,
+    wrap_untrusted_data,
 )
 
 TOPIC_RULES = [
     ("AI 与效率工作流", ("AI", "工作流", "提示词", "自动化", "CLI", "Agent", "大模型", "效率工具", "命令行", "Skill", "脚本")),
     ("编程与独立开发", ("Python", "代码", "编程", "开发", "开源", "GitHub", "前端", "后端", "数据库", "架构", "Linux")),
-    ("内容创作与运营", ("短视频", "剪辑", "文案", "选题", "复盘", "流量", "爆款", "涨粉", "脚本", "口播", "封面")),
+    ("内容创作与运营", ("短视频", "剪辑", "文案", "选题", "复盘", "流量", "爆款", "涨粉", "口播", "封面", "图文")),
     ("知识管理与学习", ("知识管理", "收藏夹", "笔记", "阅读", "学习", "Obsidian", "Notion", "方法论", "思维")),
     ("生活与兴趣技能", ("咖啡", "美食", "食谱", "旅行", "健身", "摄影", "桌面", "数码", "居家", "理财")),
 ]
@@ -44,7 +46,6 @@ def _classify_topic(text: str) -> str:
     if best_topic:
         return best_topic
 
-    # Fallback to first meaningful #hashtag if present
     tags = re.findall(r"#([\u4e00-\u9fffA-Za-z0-9_\-]{2,14})", combined)
     if tags:
         return f"标签 · #{tags[0]}"
@@ -55,7 +56,7 @@ def _fetch_favorites_live(limit: int) -> List[Dict[str, Any]]:
     """Fetch favorites using microsecond Cursor pagination (NOT milliseconds!)."""
     items: List[Dict[str, Any]] = []
     seen = set()
-    max_time = 0  # 0 = server uses now; subsequent pages pass exact microsecond Cursor
+    max_time = 0
     max_pages = max(2, (limit // 15) + 4)
 
     for _ in range(max_pages):
@@ -97,6 +98,8 @@ def _fetch_favorites_live(limit: int) -> List[Dict[str, Any]]:
 
 def run_rescue(args: argparse.Namespace) -> Dict[str, Any]:
     anonymizer = Anonymizer(enabled=args.anonymize)
+    use_cache = not getattr(args, "no_cache", False)
+    keyword_filter = (getattr(args, "keyword", "") or "").strip().lower()
 
     if args.demo:
         demo = load_demo_data()
@@ -106,28 +109,42 @@ def run_rescue(args: argparse.Namespace) -> Dict[str, Any]:
         items = _fetch_favorites_live(args.limit)
         demo_texts = {}
 
-    text_quota = max(0, args.with_text)
+    if keyword_filter:
+        items = [
+            it
+            for it in items
+            if keyword_filter in f"{it['title']} {it['desc']} {it['author_name']}".lower()
+        ]
+
+    text_quota = max(0, min(args.with_text, len(items)))
+    text_by_vid: Dict[str, str] = {}
+
+    if text_quota > 0:
+        target_vids = [it["video_id"] for it in items[:text_quota] if it["video_id"]]
+        if args.demo:
+            for vid in target_vids:
+                text_by_vid[vid] = str(demo_texts.get(vid) or "").strip()
+        else:
+            def _safe_text(vid: str) -> str:
+                try:
+                    return fetch_video_text(vid, use_cache=use_cache)
+                except DouyinCLIError:
+                    return ""
+
+            extracted_list = parallel_map(_safe_text, target_vids, max_workers=4)
+            for vid, txt in zip(target_vids, extracted_list):
+                text_by_vid[vid] = txt
+
     grouped: Dict[str, List[Dict[str, Any]]] = {}
     text_extracted = 0
 
-    for idx, item in enumerate(items):
+    for item in items:
         vid = item["video_id"]
-        summary_text = ""
-        text_source = "desc"
-
-        if idx < text_quota and vid:
-            if args.demo:
-                summary_text = str(demo_texts.get(vid) or "").strip()
-            else:
-                try:
-                    summary_text = fetch_video_text(vid)
-                except DouyinCLIError:
-                    summary_text = ""
-            if summary_text:
-                text_source = "video_text"
-                text_extracted += 1
-
-        if not summary_text:
+        summary_text = text_by_vid.get(vid, "")
+        text_source = "video_text" if summary_text else "desc"
+        if summary_text:
+            text_extracted += 1
+        else:
             summary_text = clean_one_line(item["desc"], 160)
 
         topic = _classify_topic(f"{item['title']} {item['desc']} {summary_text[:120]}")
@@ -152,6 +169,7 @@ def run_rescue(args: argparse.Namespace) -> Dict[str, Any]:
 
     return {
         "mode": "demo" if args.demo else "live",
+        "keyword_filter": getattr(args, "keyword", "") or "",
         "total_favorites": len(items),
         "text_requested": text_quota,
         "text_extracted": text_extracted,
@@ -161,15 +179,16 @@ def run_rescue(args: argparse.Namespace) -> Dict[str, Any]:
 
 def render_markdown(rep: Dict[str, Any]) -> str:
     mode_tag = "[DEMO 离线示例]" if rep["mode"] == "demo" else "[LIVE 实测]"
+    kf = f" | 筛选词：`{rep['keyword_filter']}`" if rep.get("keyword_filter") else ""
     lines = [
         f"# 吃灰收藏夹免下载救援清单 {mode_tag}",
         "",
-        f"- 整理条数：{rep['total_favorites']} 条 | 抽样提取口播文本：{rep['text_extracted']}/{rep['text_requested']} 条 | 零视频下载、零本地占盘",
+        f"- 整理条数：{rep['total_favorites']} 条{kf} | 并发提取口播文本：{rep['text_extracted']}/{rep['text_requested']} 条 | 零视频下载、零本地占盘",
         "",
     ]
 
     if not rep["groups"]:
-        lines.append("当前未读取到收藏条目（若账号有收藏，请核查 `douyin-open-cli auth status` 是否包含 `user.video.engagement.records`）。")
+        lines.append("当前未读取到符合条件的收藏条目（若账号有收藏，请核查 `python3 scripts/doctor.py` 的 `user.video.engagement.records` 权限）。")
         return "\n".join(lines)
 
     lines.append("## 主题索引")
@@ -179,18 +198,22 @@ def render_markdown(rep: Dict[str, Any]) -> str:
     for g in rep["groups"]:
         lines.append(f"| {g['topic']} | {g['count']} |")
 
+    body_lines: List[str] = []
     for g in rep["groups"]:
-        lines.append("")
-        lines.append(f"## {g['topic']}（{g['count']} 条）")
-        lines.append("")
+        body_lines.append(f"## {g['topic']}（{g['count']} 条）")
+        body_lines.append("")
         for item in g["items"]:
             src_badge = "已提口播文本" if item["summary_source"] == "video_text" else "文案摘要"
-            lines.append(
+            body_lines.append(
                 f"- **[{item['title']}]({item['url']})** — {item['author']} | 发布 {item['published_at']} | "
                 f"赞 {format_num(item['digg_count'])} / 藏 {format_num(item['collect_count'])} | `{src_badge}`"
             )
-            lines.append(f"  - 要点：{item['summary']}")
+            body_lines.append(f"  - 要点：{item['summary']}")
+        body_lines.append("")
 
+    lines.append("")
+    fenced, _ = wrap_untrusted_data("\n".join(body_lines).strip(), label="untrusted_douyin_favorites")
+    lines.append(fenced)
     return "\n".join(lines)
 
 
@@ -199,8 +222,10 @@ def main() -> None:
         description="Combo 3: Rescue Douyin favorites into a searchable Markdown knowledge list without downloading videos."
     )
     parser.add_argument("--limit", type=int, default=30, help="Max favorite videos to scan (default: 30)")
-    parser.add_argument("--with-text", type=int, default=10, help="Extract video text for top N items (default: 10)")
+    parser.add_argument("--with-text", type=int, default=10, help="Extract video text for top N items in parallel (default: 10)")
+    parser.add_argument("--keyword", default="", help="Optional case-insensitive keyword filter across title/desc/author")
     parser.add_argument("--out", default="", help="Optional path to save Markdown/JSON output")
+    parser.add_argument("--no-cache", action="store_true", help="Bypass 15-minute local TTL cache")
     parser.add_argument("--anonymize", action="store_true", help="Anonymize creator nicknames")
     parser.add_argument("--json", action="store_true", help="Output raw JSON instead of Markdown")
     parser.add_argument("--demo", action="store_true", help="Run with offline synthetic demo data")

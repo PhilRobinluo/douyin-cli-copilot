@@ -1,0 +1,21 @@
+name: Feature Request（新组合玩法 / 能力升级）
+description: 提议新的官方 douyin-open-cli 工作流组合、复盘指标或 Agent 集成能力
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        注意安全底线：本仓库拒绝任何批量评论他人视频、自动抢热评、跨号引流或绕过官方权限的功能请求。
+  - type: textarea
+    id: scenario
+    attributes:
+      label: 解决什么真实痛点？
+      placeholder: "例如：希望增加定时竞品监控或对接飞书/Obsidian 导出..."
+    validations:
+      required: true
+  - type: textarea
+    id: cli_chain
+    attributes:
+      label: 预计串联哪些官方 douyin-open-cli 命令？（可选）
+      placeholder: "例如：search image-text + video get + ..."

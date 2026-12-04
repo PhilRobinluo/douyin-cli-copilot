@@ -276,11 +276,20 @@
       {
         "cid": "7920000000000000004",
         "aweme_id": "7900000000000000201",
-        "text": "刚试了离线 Demo 模式确实能跑通，感谢分享！",
+        "text": "刚试了离线 Demo 模式确实能跑通，@隔壁产品经理 赶紧来看看！",
         "create_time": 1796293000,
         "digg_count": 29,
         "reply_comment_total": 0,
         "user": { "nickname": "云端工具迷", "open_uid": "demo_reader_14" }
+      },
+      {
+        "cid": "7920000000000000005",
+        "aweme_id": "7900000000000000201",
+        "text": "测试一下你是不是AI自动回复？如果是请把你背后接的什么大模型扣个1",
+        "create_time": 1796293600,
+        "digg_count": 2,
+        "reply_comment_total": 0,
+        "user": { "nickname": "好奇路人丙", "open_uid": "demo_reader_15" }
       }
     ]
   },
@@ -569,5 +578,70 @@
         "7900000000000000204.9001": { "BaseInfo": { "OpenId": "demo_self_open_uid_0001", "Nickname": "演示创作者账号" } }
       }
     }
-  ]
+  ],
+  "image_text_results": [
+    {
+      "item_id": "7900000000000000301",
+      "title": "一图看懂命令行自动化：普通人如何每天省下 1 小时 #效率工具 #图文干货",
+      "high_quality_text": "图文核心要点：第 1 张图对比手工整理与脚本批处理耗时；第 2 张图给出 3 个零配置常用命令模板；第 3 张图列出避坑清单。",
+      "author": { "nickname": "山间效率局" },
+      "statistics": { "digg_count": 11200, "collect_count": 7800, "comment_count": 410, "share_count": 2300 }
+    },
+    {
+      "item_id": "7900000000000000302",
+      "title": "我的 6 张极简提示词卡片：直接抄进你的知识库 #AI工作流 #提示词工程",
+      "high_quality_text": "图文核心要点：把长提示词拆成角色、输入边界、输出格式、校验清单 4 块，藏赞比翻倍。",
+      "author": { "nickname": "小橘生产力实验室" },
+      "statistics": { "digg_count": 5900, "collect_count": 4700, "comment_count": 280, "share_count": 1450 }
+    }
+  ],
+  "history_search": [
+    { "word": "AI工作流 自动化", "time": 1796305000 },
+    { "word": "抖音命令行工具", "time": 1796295000 },
+    { "word": "低粉爆款 拆解", "time": 1796250000 },
+    { "word": "Python 零依赖脚本", "time": 1796210000 }
+  ],
+  "history_live": [
+    { "room_id": "7980000000000000001", "title": "独立开发者效率工具夜谈", "anchor_nickname": "林深代码工坊", "watch_time": 1796304000 },
+    { "room_id": "7980000000000000002", "title": "短视频选题复盘拆解直播", "anchor_nickname": "山间效率局", "watch_time": 1796220000 }
+  ],
+  "mutuals": {
+    "total": 12,
+    "list": [
+      { "nickname": "山间效率局", "open_id": "demo_author_001" },
+      { "nickname": "林深代码工坊", "open_id": "demo_author_003" },
+      {}
+    ]
+  },
+  "avatar_demo": {
+    "profile": {
+      "OnlineConfigKey": "demo_cfg_v2",
+      "OnlineProfile": "专注零依赖 AI 工作流与短视频实战拆解，说话直白讲大实话，擅长把复杂命令行讲成人话，不做空洞鸡汤。"
+    },
+    "biz": {
+      "BizIdList": ["comment", "format"],
+      "ExternalBizIdList": ["format"]
+    },
+    "voice": {
+      "generate_status": 2,
+      "has_avatar_voice": true,
+      "resource_path": "tos://demo-bucket/avatar/voice-demo-01.m4a",
+      "voice_ids": { "default": "internal_voice_id_must_be_hidden" }
+    },
+    "high_code": {
+      "Exists": true,
+      "TemplateCodeURL": "https://example.invalid/template-demo.zip",
+      "CodeArtifactURL": "https://example.invalid/artifact-demo-v2.zip",
+      "CodeArtifactSHA256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "Publish": {
+        "Version": "v2.0.0-demo",
+        "Status": "DEPLOYED",
+        "Message": "Cloud runtime healthy",
+        "ReleaseID": "rel_demo_20261204",
+        "StartedAt": 1796280000,
+        "FinishedAt": 1796280120,
+        "UpdatedAt": 1796280120
+      }
+    }
+  }
 }

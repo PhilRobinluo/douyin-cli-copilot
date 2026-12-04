@@ -1,32 +1,36 @@
 #!/usr/bin/env python3
-"""Combo 6: Creator works 4-quadrant review + private-only publish preview assistant (stdlib only).
+"""Combo 6: Creator works 4-quadrant review, follower-ratio & velocity tracker + safe publish preview (stdlib only).
 
 SAFETY HARD LINE:
-- `publish-prep` ONLY generates `private_status: 1` (private / self-only) preview payloads and `--dry-run` commands.
-- It NEVER uploads files or publishes publicly on its own.
+- `publish-prep` ONLY allows `--visibility private` (private_status=1) or `--visibility friends` (private_status=2).
+- It strictly refuses silent public publishing (`private_status=0`) and HARD-BLOCKS commands if title fails compliance.
 """
 
 from __future__ import annotations
 
 import argparse
 import csv
+import datetime as dt
 import json
-import shlex
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
-from comment_guard import audit_outbound_reply
+from comment_guard import audit_video_title
 from dy_common import (
     DouyinCLIError,
     clean_one_line,
+    fetch_own_follower_count,
     format_num,
     format_pct,
     format_ts,
     load_demo_data,
     normalize_pack_item,
     print_error_and_exit,
+    quote_for_shell,
     run_cli,
     safe_ratio,
+    state_dir,
     unwrap_response,
 )
 
@@ -94,12 +98,61 @@ def _classify_quadrant(digg: int, collect: int, comment: int, share: int) -> str
     return "情绪共鸣型"
 
 
+def _history_file_path() -> Path:
+    return state_dir() / "works-history.jsonl"
+
+
+def _load_latest_snapshot() -> Optional[Dict[str, Any]]:
+    path = _history_file_path()
+    if not path.is_file():
+        return None
+    try:
+        lines = [ln.strip() for ln in path.read_text(encoding="utf-8").splitlines() if ln.strip()]
+        if not lines:
+            return None
+        parsed = json.loads(lines[-1])
+        return parsed if isinstance(parsed, dict) else None
+    except (OSError, json.JSONDecodeError):
+        return None
+
+
+def _append_snapshot(rows: List[Dict[str, Any]], followers: Optional[int]) -> str:
+    path = _history_file_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    snap = {
+        "captured_at": dt.datetime.now().isoformat(timespec="seconds"),
+        "followers": followers,
+        "works": {
+            r["video_id"]: {
+                "digg": r["digg_count"],
+                "collect": r["collect_count"],
+                "comment": r["comment_count"],
+                "share": r["share_count"],
+            }
+            for r in rows
+            if r.get("video_id")
+        },
+    }
+    with path.open("a", encoding="utf-8") as fh:
+        fh.write(json.dumps(snap, ensure_ascii=False) + "\n")
+    return snap["captured_at"]
+
+
 def run_review(args: argparse.Namespace) -> Dict[str, Any]:
     if args.demo:
         demo = load_demo_data()
         works = [normalize_pack_item(x) for x in (demo.get("my_works") or [])][: args.count]
+        prof = demo.get("my_profile") or {}
+        own_followers: Optional[int] = int(prof["FollowerCount"]) if isinstance(prof.get("FollowerCount"), int) else None
     else:
-        works = _fetch_own_works_live(args.count)
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            f_works = pool.submit(_fetch_own_works_live, args.count)
+            f_fans = pool.submit(fetch_own_follower_count)
+            works = f_works.result()
+            own_followers = f_fans.result()
+
+    prev_snap = _load_latest_snapshot() if getattr(args, "track", False) and not args.demo else None
+    prev_works = (prev_snap or {}).get("works") or {}
 
     rows: List[Dict[str, Any]] = []
     quad_counts: Dict[str, int] = {
@@ -115,11 +168,20 @@ def run_review(args: argparse.Namespace) -> Dict[str, Any]:
         collect = w["collect_count"]
         comment = w["comment_count"]
         share = w["share_count"]
+        lfr = safe_ratio(digg, own_followers) if own_followers and own_followers > 0 else None
         clr = safe_ratio(collect, digg)
         cmr = safe_ratio(comment, digg)
         shr = safe_ratio(share, digg)
         quad = _classify_quadrant(digg, collect, comment, share)
         quad_counts[quad] = quad_counts.get(quad, 0) + 1
+
+        prev = prev_works.get(w["video_id"]) if isinstance(prev_works, dict) else None
+        digg_delta = (digg - int(prev.get("digg", 0))) if isinstance(prev, dict) else None
+        collect_delta = (collect - int(prev.get("collect", 0))) if isinstance(prev, dict) else None
+        velocity_tag = ""
+        if digg_delta is not None and digg_delta >= max(50, int(digg * 0.08)):
+            velocity_tag = f"二次起量 (+{format_num(digg_delta)}赞)"
+
         rows.append(
             {
                 "video_id": w["video_id"],
@@ -129,13 +191,37 @@ def run_review(args: argparse.Namespace) -> Dict[str, Any]:
                 "collect_count": collect,
                 "comment_count": comment,
                 "share_count": share,
+                "like_fan_ratio": round(lfr, 3) if lfr is not None else None,
                 "collect_like_ratio": round(clr, 3),
                 "comment_like_ratio": round(cmr, 3),
                 "share_like_ratio": round(shr, 3),
+                "digg_delta": digg_delta,
+                "collect_delta": collect_delta,
+                "velocity_tag": velocity_tag,
                 "quadrant": quad,
                 "url": w["share_url"],
             }
         )
+
+    tracking_info = None
+    if getattr(args, "track", False):
+        if args.demo:
+            tracking_info = {"enabled": True, "saved": False, "note": "Demo 模式不写入真实历史快照文件"}
+        else:
+            captured_at = _append_snapshot(rows, own_followers)
+            prev_followers = (prev_snap or {}).get("followers")
+            follower_delta = (
+                own_followers - int(prev_followers)
+                if own_followers is not None and isinstance(prev_followers, int)
+                else None
+            )
+            tracking_info = {
+                "enabled": True,
+                "saved": True,
+                "captured_at": captured_at,
+                "previous_captured_at": (prev_snap or {}).get("captured_at"),
+                "follower_delta": follower_delta,
+            }
 
     if args.csv:
         csv_path = Path(args.csv).expanduser()
@@ -152,19 +238,25 @@ def run_review(args: argparse.Namespace) -> Dict[str, Any]:
                     "collect_count",
                     "comment_count",
                     "share_count",
+                    "like_fan_ratio",
                     "collect_like_ratio",
                     "comment_like_ratio",
                     "share_like_ratio",
+                    "digg_delta",
+                    "collect_delta",
                     "url",
                 ],
+                extrasaction="ignore",
             )
             writer.writeheader()
             writer.writerows(rows)
 
     return {
         "mode": "demo" if args.demo else "live",
+        "own_followers": own_followers,
         "total_works": len(rows),
         "quadrant_summary": quad_counts,
+        "tracking": tracking_info,
         "csv_exported": str(args.csv) if args.csv else "",
         "works": rows,
     }
@@ -172,47 +264,83 @@ def run_review(args: argparse.Namespace) -> Dict[str, Any]:
 
 def render_review_markdown(rep: Dict[str, Any]) -> str:
     mode_tag = "[DEMO 离线示例]" if rep["mode"] == "demo" else "[LIVE 实测]"
+    fan_str = f" | 当前粉丝：**{format_num(rep['own_followers'])}**" if rep.get("own_followers") is not None else ""
     lines = [
         f"# 个人作品四象限复盘报告 {mode_tag}",
         "",
-        f"- 复盘样本：最近 **{rep['total_works']}** 条作品" + (f" | 已导出 CSV：`{rep['csv_exported']}`" if rep["csv_exported"] else ""),
-        "",
-        "## 一、四象限分布",
-        "",
-        "| 象限类型 | 作品数 | 典型特征与复用建议 |",
-        "| :--- | ---: | :--- |",
-        f"| 资料收藏型 | {rep['quadrant_summary'].get('资料收藏型', 0)} | 藏赞比 >= 35%，高搜索长尾价值，适合做成系列合集或图文对照卡 |",
-        f"| 转发裂变型 | {rep['quadrant_summary'].get('转发裂变型', 0)} | 转赞比 >= 18%，社交货币属性强，适合放大行业真话与避坑清单 |",
-        f"| 讨论争议型 | {rep['quadrant_summary'].get('讨论争议型', 0)} | 评赞比 >= 10%，互动密度高，优先从评论区追问里直接拆续集 |",
-        f"| 情绪共鸣型 | {rep['quadrant_summary'].get('情绪共鸣型', 0)} | 以顺手点赞为主，建议中段加 1 个可立刻照抄的具象步骤拉升收藏 |",
-        "",
-        "## 二、作品明细榜",
-        "",
+        f"- 复盘样本：最近 **{rep['total_works']}** 条作品{fan_str}"
+        + (f" | 已导出 CSV：`{rep['csv_exported']}`" if rep["csv_exported"] else ""),
     ]
+    if rep.get("tracking"):
+        tr = rep["tracking"]
+        if tr.get("previous_captured_at"):
+            fd = tr.get("follower_delta")
+            fd_str = f" | 粉丝变动：`{fd:+d}`" if isinstance(fd, int) else ""
+            lines.append(f"- 趋势对比基准：`{tr['previous_captured_at']}` → `{tr['captured_at']}`{fd_str}")
+        elif tr.get("saved"):
+            lines.append(f"- 已写入首条历史快照（`{tr['captured_at']}`），下次运行 `--track` 即可自动计算单条作品增速。")
+        elif tr.get("note"):
+            lines.append(f"- 趋势追踪：{tr['note']}")
+
+    lines.extend(
+        [
+            "",
+            "## 一、四象限分布",
+            "",
+            "| 象限类型 | 作品数 | 典型特征与复用建议 |",
+            "| :--- | ---: | :--- |",
+            f"| 资料收藏型 | {rep['quadrant_summary'].get('资料收藏型', 0)} | 藏赞比 >= 35%，高搜索长尾价值，适合做成系列合集或图文对照卡 |",
+            f"| 转发裂变型 | {rep['quadrant_summary'].get('转发裂变型', 0)} | 转赞比 >= 18%，社交货币属性强，适合放大行业真话与避坑清单 |",
+            f"| 讨论争议型 | {rep['quadrant_summary'].get('讨论争议型', 0)} | 评赞比 >= 10%，互动密度高，优先从评论区追问里直接拆续集 |",
+            f"| 情绪共鸣型 | {rep['quadrant_summary'].get('情绪共鸣型', 0)} | 以顺手点赞为主，建议中段加 1 个可立刻照抄的具象步骤拉升收藏 |",
+            "",
+            "## 二、作品明细榜",
+            "",
+        ]
+    )
 
     if not rep["works"]:
         lines.append("当前账号暂未读取到公开作品。")
         return "\n".join(lines)
 
-    lines.append("| 发布日期 | 标题 | 四象限 | 赞 | 藏 | 评 | 转 | 藏赞比 | 评赞比 | 转赞比 |")
-    lines.append("| :--- | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
+    has_delta = any(w.get("digg_delta") is not None for w in rep["works"])
+    if has_delta:
+        lines.append("| 发布日期 | 标题 | 四象限 | 赞 (Δ) | 藏 | 评 | 转 | 赞粉比 | 藏赞比 | 评赞比 | 转赞比 |")
+        lines.append("| :--- | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
+    else:
+        lines.append("| 发布日期 | 标题 | 四象限 | 赞 | 藏 | 评 | 转 | 赞粉比 | 藏赞比 | 评赞比 | 转赞比 |")
+        lines.append("| :--- | :--- | :--- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |")
+
     for w in rep["works"]:
         t = w["title"].replace("|", "/")
+        lfr = f"{w['like_fan_ratio']:.2f}x" if w.get("like_fan_ratio") is not None else "-"
+        digg_cell = format_num(w["digg_count"])
+        if has_delta and w.get("digg_delta") is not None:
+            digg_cell += f" ({w['digg_delta']:+d})"
         lines.append(
-            f"| {w['published_at']} | [{t}]({w['url']}) | {w['quadrant']} | {format_num(w['digg_count'])} | "
+            f"| {w['published_at']} | [{t}]({w['url']}) | {w['quadrant']} | {digg_cell} | "
             f"{format_num(w['collect_count'])} | {format_num(w['comment_count'])} | {format_num(w['share_count'])} | "
-            f"{format_pct(w['collect_like_ratio'])} | {format_pct(w['comment_like_ratio'])} | {format_pct(w['share_like_ratio'])} |"
+            f"{lfr} | {format_pct(w['collect_like_ratio'])} | {format_pct(w['comment_like_ratio'])} | {format_pct(w['share_like_ratio'])} |"
         )
+
+    surging = [w for w in rep["works"] if w.get("velocity_tag")]
+    if surging:
+        lines.extend(["", "## 三、二次起量 / 增速黑马预警", ""])
+        for w in surging:
+            lines.append(f"- **{w['title']}**：{w['velocity_tag']}（建议立刻巡检评论区并用高赞追问拆续集）")
+
     return "\n".join(lines)
 
 
 def run_publish_prep(args: argparse.Namespace) -> Dict[str, Any]:
-    # Hard safety guardrail: refuse non-private visibility
-    if args.visibility != "private":
+    visibility_map = {"private": 1, "friends": 2}
+    if args.visibility not in visibility_map:
         raise DouyinCLIError(
-            "Safety policy violation: publish-prep ONLY allows --visibility private (private_status=1). "
-            "Upload as private first, verify cover/audio/subtitles on mobile Douyin, then switch to public manually."
+            "Safety policy violation: publish-prep ONLY allows --visibility private (private_status=1) "
+            "or --visibility friends (private_status=2). Never silently publish publicly; verify on mobile Douyin first."
         )
+    private_status = visibility_map[args.visibility]
+    shell_style = getattr(args, "shell", "posix") or "posix"
 
     title = (args.title or "").strip()
     if args.demo and not title:
@@ -221,12 +349,16 @@ def run_publish_prep(args: argparse.Namespace) -> Dict[str, Any]:
         raise DouyinCLIError("Missing --title. Provide the exact confirmed video title (or pass --demo).")
 
     warnings: List[str] = []
-    if len(title) > 1000:
-        warnings.append(f"标题长度 {len(title)} 字超过抖音上限 1000 字，必须精简。")
+    blockers: List[str] = []
 
-    title_audit = audit_outbound_reply(title)
+    title_audit = audit_video_title(title)
     if not title_audit["passed"]:
-        warnings.extend([f"标题合规预警：{r}" for r in title_audit["reasons"]])
+        for r in title_audit["reasons"]:
+            blockers.append(f"标题合规拦截：{r}")
+
+    publish_way_name = getattr(args, "publish_way", "video") or "video"
+    publish_way = 1 if publish_way_name == "slides" else 0
+    download_type = 1 if getattr(args, "download", "allow") == "disallow" else 0
 
     video_info: Dict[str, Any] = {"path": args.video or "(demo-sample.mp4)", "exists": False, "size_mb": None}
     if args.demo and not args.video:
@@ -250,7 +382,7 @@ def run_publish_prep(args: argparse.Namespace) -> Dict[str, Any]:
             size_mb = round(cp.stat().st_size / (1024 * 1024), 2)
             cover_info = {"path": str(cp), "exists": True, "size_mb": size_mb}
             if size_mb > 300:
-                warnings.append("封面图超过 300 MiB 上限，请压缩。")
+                blockers.append("封面图超过 300 MiB 上限，必须先压缩。")
         elif args.demo:
             cover_info = {"path": args.cover, "exists": True, "size_mb": 0.4, "simulated": True}
         else:
@@ -259,62 +391,92 @@ def run_publish_prep(args: argparse.Namespace) -> Dict[str, Any]:
     publish_payload: Dict[str, Any] = {
         "video_id": "<STEP1_ENCRYPTED_VIDEO_ID>",
         "text": title,
-        "private_status": 1,  # 1 = private (only visible to self)
-        "publish_way": 0,
+        "private_status": private_status,
+        "publish_way": publish_way,
+        "download_type": download_type,
     }
     if args.cover:
         publish_payload["custom_cover_image_url"] = "<STEP2_UPLOADED_IMAGE_ID>"
     elif args.cover_tsp is not None:
         publish_payload["cover_tsp"] = args.cover_tsp
 
-    step_num = 1
-    commands: List[str] = [
-        f"# Step {step_num} (dry-run first): upload video and capture encrypted video_id",
-        f"douyin-open-cli video upload --file {shlex.quote(video_info['path'])} --dry-run",
-        f"# After confirming file, run with --yes:",
-        f"# douyin-open-cli video upload --file {shlex.quote(video_info['path'])} --yes",
-    ]
-    if args.cover:
-        step_num += 1
+    commands: List[str] = []
+    blocked = len(blockers) > 0
+    if blocked:
+        commands = [
+            "# [BLOCKED] 标题或素材未通过本地合规硬门禁，已禁止生成上传与投稿命令。",
+            "# 请先修改标题/素材并重新运行 publish-prep 通过校验。",
+        ]
+    else:
+        step_num = 1
+        q = lambda v: quote_for_shell(v, shell_style)
         commands.extend(
             [
-                "",
-                f"# Step {step_num} (optional custom cover): upload cover image and capture image_id",
-                f"douyin-open-cli video upload-image --file {shlex.quote(cover_info['path'])} --dry-run",
-                f"# After confirming cover, run with --yes:",
-                f"# douyin-open-cli video upload-image --file {shlex.quote(cover_info['path'])} --yes",
+                f"# Step {step_num} (dry-run first): upload video and capture encrypted video_id",
+                f"douyin-open-cli video upload --file {q(video_info['path'])} --dry-run",
+                "# After confirming file, run with --yes:",
+                f"# douyin-open-cli video upload --file {q(video_info['path'])} --yes",
             ]
         )
-    step_num += 1
-    commands.extend(
-        [
-            "",
-            f"# Step {step_num} (private preview ONLY, private_status=1): verify payload with --dry-run first",
-            f"douyin-open-cli video publish --data {shlex.quote(json.dumps(publish_payload, ensure_ascii=False))} --dry-run",
-            "# Only after user confirms final title/cover/private visibility, replace --dry-run with --yes.",
-        ]
-    )
+        if args.cover:
+            step_num += 1
+            commands.extend(
+                [
+                    "",
+                    f"# Step {step_num} (optional custom cover): upload cover image and capture image_id",
+                    f"douyin-open-cli video upload-image --file {q(cover_info['path'])} --dry-run",
+                    "# After confirming cover, run with --yes:",
+                    f"# douyin-open-cli video upload-image --file {q(cover_info['path'])} --yes",
+                ]
+            )
+        step_num += 1
+        if shell_style == "powershell":
+            commands.extend(
+                [
+                    "",
+                    f"# Step {step_num} (PowerShell UTF-8 no-BOM file payload, private_status={private_status}):",
+                    f"[System.IO.File]::WriteAllText('publish.json', {q(json.dumps(publish_payload, ensure_ascii=False))}, (New-Object System.Text.UTF8Encoding($false)))",
+                    "douyin-open-cli video publish --data '@publish.json' --dry-run",
+                    "# Only after user confirms final title/cover/visibility, replace --dry-run with --yes.",
+                ]
+            )
+        else:
+            commands.extend(
+                [
+                    "",
+                    f"# Step {step_num} (non-public preview ONLY, private_status={private_status}): verify payload with --dry-run first",
+                    f"douyin-open-cli video publish --data {q(json.dumps(publish_payload, ensure_ascii=False))} --dry-run",
+                    "# Only after user confirms final title/cover/visibility, replace --dry-run with --yes.",
+                ]
+            )
 
     return {
         "mode": "demo" if args.demo else "live",
-        "visibility": "private",
-        "private_status": 1,
+        "shell": shell_style,
+        "visibility": args.visibility,
+        "private_status": private_status,
+        "publish_way": publish_way_name,
+        "download_allowed": download_type == 0,
+        "blocked": blocked,
+        "blockers": blockers,
         "video": video_info,
         "cover": cover_info if args.cover else None,
         "title": title,
+        "title_audit": title_audit,
         "warnings": warnings,
         "publish_payload_template": publish_payload,
         "commands": commands,
-        "safety_policy": "Locked to private_status=1 and --dry-run command generation. Never publishes publicly automatically.",
+        "safety_policy": "Locked to non-public visibility (private/friends), hard-blocks non-compliant titles, and emits --dry-run commands only.",
     }
 
 
 def render_publish_markdown(rep: Dict[str, Any]) -> str:
     mode_tag = "[DEMO 离线示例]" if rep["mode"] == "demo" else "[LIVE 预检]"
+    vis_desc = "仅自己可见" if rep["private_status"] == 1 else "仅好友可见"
     lines = [
-        f"# 私密预演投稿方案（仅自己可见 · 严禁静默公开）{mode_tag}",
+        f"# 非公开预演投稿方案（{vis_desc} · 严禁静默公开）{mode_tag}",
         "",
-        f"- **可见范围**：`private` (`private_status: 1`，仅作者本人可见)",
+        f"- **可见范围**：`{rep['visibility']}` (`private_status: {rep['private_status']}`，{vis_desc}) | **体裁**：`{rep['publish_way']}` | **允许下载**：{'是' if rep['download_allowed'] else '否'}",
         f"- **视频文件**：`{rep['video']['path']}`（存在：{'是' if rep['video']['exists'] else '否'}，大小：{rep['video']['size_mb']} MB）",
     ]
     if rep["cover"]:
@@ -324,24 +486,33 @@ def render_publish_markdown(rep: Dict[str, Any]) -> str:
     lines.append(f"- **最终确认标题**：{rep['title']}")
     lines.append("")
 
+    if rep["blockers"]:
+        lines.append("## 合规硬拦截（BLOCK）")
+        lines.append("")
+        for b in rep["blockers"]:
+            lines.append(f"- [BLOCK] {b}")
+        lines.append("")
+
     if rep["warnings"]:
-        lines.append("## 风险与合规检查预警")
+        lines.append("## 风险预警")
         lines.append("")
         for w in rep["warnings"]:
             lines.append(f"- [WARN] {w}")
         lines.append("")
-    else:
-        lines.append("## 风险与合规检查\n\n- PASS：本地文件体积与标题合规初检通过。\n")
 
-    lines.append("## 私密投稿 JSON 载荷模板")
+    if not rep["blockers"] and not rep["warnings"]:
+        lines.append("## 风险与合规检查\n\n- PASS：本地文件体积与标题合规初检全部通过。\n")
+
+    lines.append("## 投稿 JSON 载荷模板")
     lines.append("")
     lines.append("```json")
     lines.append(json.dumps(rep["publish_payload_template"], ensure_ascii=False, indent=2))
     lines.append("```")
     lines.append("")
+    shell_lang = "powershell" if rep.get("shell") == "powershell" else "bash"
     lines.append("## 分步执行命令（先 `--dry-run`，确认后再人工改 `--yes`）")
     lines.append("")
-    lines.append("```bash")
+    lines.append(f"```{shell_lang}")
     lines.extend(rep["commands"])
     lines.append("```")
     lines.append("")
@@ -351,26 +522,30 @@ def render_publish_markdown(rep: Dict[str, Any]) -> str:
 
 def main() -> None:
     parser = argparse.ArgumentParser(
-        description="Combo 6: Creator works 4-quadrant review & private-only publish preview assistant."
+        description="Combo 6: Creator works 4-quadrant review, velocity tracker & non-public publish preview assistant."
     )
     sub = parser.add_subparsers(dest="command", required=True)
 
-    p_rev = sub.add_parser("review", help="Classify your published works into 4 engagement quadrants")
+    p_rev = sub.add_parser("review", help="Classify your published works into 4 engagement quadrants + follower ratio")
     p_rev.add_argument("--count", type=int, default=20, help="Number of recent works to review (default: 20)")
+    p_rev.add_argument("--track", action="store_true", help="Record snapshot & compute per-work velocity delta since last run")
     p_rev.add_argument("--csv", default="", help="Optional CSV export path")
     p_rev.add_argument("--json", action="store_true", help="Output raw JSON")
     p_rev.add_argument("--demo", action="store_true", help="Run with offline synthetic demo data")
 
-    p_pub = sub.add_parser("publish-prep", help="Prepare a private-only (--visibility private) publish dry-run plan")
+    p_pub = sub.add_parser("publish-prep", help="Prepare a non-public (private/friends) publish dry-run plan")
     p_pub.add_argument("--video", default="", help="Local video file path")
     p_pub.add_argument("--cover", default="", help="Optional local custom cover image path")
-    p_pub.add_argument("--title", default="", help="Confirmed video title text")
+    p_pub.add_argument("--title", default="", help="Confirmed video title text (up to 1000 chars)")
     p_pub.add_argument("--cover-tsp", type=float, default=None, help="Optional cover frame timestamp in seconds")
+    p_pub.add_argument("--publish-way", choices=["video", "slides"], default="video", help="Normal video or slides publish")
+    p_pub.add_argument("--download", choices=["allow", "disallow"], default="allow", help="Allow viewers to download video")
     p_pub.add_argument(
         "--visibility",
         default="private",
-        help="Locked to 'private' (private_status=1) to prevent accidental public publishing",
+        help="Locked to 'private' (private_status=1) or 'friends' (private_status=2); refuses 'public'",
     )
+    p_pub.add_argument("--shell", choices=["posix", "powershell"], default="posix", help="Shell syntax for generated commands")
     p_pub.add_argument("--json", action="store_true", help="Output raw JSON")
     p_pub.add_argument("--demo", action="store_true", help="Run with offline synthetic demo parameters")
 

@@ -1,0 +1,31 @@
+name: Bug Report（接口变更 / 排错上报）
+description: 反馈官方 douyin-open-cli 接口字段变化、脚本异常或跨平台兼容问题（请勿附带任何隐私/Token/OpenID）
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        推荐先在本地运行 `python3 scripts/dy.py issue --type bug --title "..." --body "..."` 自动强脱敏后再提交。
+  - type: input
+    id: env
+    attributes:
+      label: 运行环境（OS / Python / douyin-open-cli 版本）
+      placeholder: "macOS 15 arm64 / Python 3.12 / douyin-open-cli 1.0.0"
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: 复现命令与脱敏后的报错摘要
+      description: 严禁粘贴真实 Cookie、Token、OpenID、本机用户名路径或私密观看记录。
+      placeholder: |
+        执行命令：python3 scripts/dy.py radar --keyword "..."
+        报错信息：...
+    validations:
+      required: true
+  - type: textarea
+    id: lesson
+    attributes:
+      label: 建议沉淀到 experience/lessons.md 的避坑经验（可选）
+      placeholder: "例如：某某接口游标单位或字段名发生了变化..."

@@ -1,0 +1,74 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  test-matrix:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+        python-version: ["3.9", "3.12"]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python ${{ matrix.python-version }}
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Syntax & bytecode compile check
+        run: python -m py_compile scripts/*.py tests/*.py
+
+      - name: Run zero-dependency unittest suite
+        run: python -m unittest discover -s tests -v
+
+      - name: Verify all 7 workflows + doctor via unified dy.py (--demo)
+        run: |
+          python scripts/dy.py doctor --demo --json
+          python scripts/dy.py radar --demo --anonymize
+          python scripts/dy.py radar --demo --media-type image-text
+          python scripts/dy.py autopsy --demo --anonymize
+          python scripts/dy.py rescue --demo --keyword AI
+          python scripts/dy.py guard --demo --anonymize
+          python scripts/dy.py mirror --demo --anonymize
+          python scripts/dy.py review --demo
+          python scripts/dy.py publish-prep --demo
+          python scripts/dy.py avatar status --demo
+          python scripts/dy.py avatar draft-persona --demo
+          python scripts/dy.py avatar agent-check --demo
+          python scripts/dy.py check-star --demo --json
+          python scripts/dy.py issue --demo --json
+
+      - name: Static privacy & secret leak guard
+        shell: python
+        run: |
+          import pathlib, re, sys
+          bad_patterns = [
+              (r"MS4wLjABAAAA[A-Za-z0-9_\-]{12,}", "real sec_uid"),
+              (r"github_pat_[A-Za-z0-9_]{16,}", "GitHub PAT"),
+              (r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----", "PEM private key"),
+              (r"ppe_2026\d+", "internal PPE env header"),
+          ]
+          root = pathlib.Path(".")
+          hits = []
+          for p in root.rglob("*"):
+              if not p.is_file() or ".git" in p.parts or p.parts[0] == "tests":
+                  continue
+              if p.suffix in (".pyc", ".png", ".jpg", ".zip"):
+                  continue
+              text = p.read_text(encoding="utf-8", errors="ignore")
+              for pat, label in bad_patterns:
+                  if re.search(pat, text):
+                      hits.append(f"{p}: matched {label}")
+          if hits:
+              print("Privacy check failed:\n" + "\n".join(hits), file=sys.stderr)
+              sys.exit(1)
+          print("Static privacy check passed.")

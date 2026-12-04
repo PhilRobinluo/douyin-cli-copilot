@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""Combo 2: Full-dimension viral video autopsy from URL / share text / ID (stdlib only)."""
+"""Combo 2: Full-dimension viral video autopsy with parallel fetch & brief export (stdlib only)."""
 
 from __future__ import annotations
 
 import argparse
 import json
 import re
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
 from dy_common import (
@@ -18,11 +20,14 @@ from dy_common import (
     format_pct,
     format_ts,
     load_demo_data,
+    lookup_author_followers,
     normalize_pack_item,
     print_error_and_exit,
     run_cli,
     safe_ratio,
+    scrub_mentions,
     unwrap_response,
+    wrap_untrusted_data,
 )
 
 QUESTION_RE = re.compile(r"([?？]|怎么|如何|请问|能不能|为什么|求|有没有|怎么办|哪里|区别|教程)")
@@ -77,22 +82,6 @@ def _fetch_comments_paginated(video_id: str, limit: int) -> List[Dict[str, Any]]
     return all_comments[:limit]
 
 
-def _lookup_followers_live(nickname: str) -> Optional[int]:
-    if not nickname or nickname == "未知作者":
-        return None
-    try:
-        payload = run_cli(["search", "users", "--keyword", nickname, "--count", "5"], timeout=20)
-        data, _ = unwrap_response(payload)
-        for u in data.get("result") or []:
-            if isinstance(u, dict) and str(u.get("nickname") or "").strip() == nickname:
-                fc = u.get("follower_count")
-                if isinstance(fc, int):
-                    return fc
-    except DouyinCLIError:
-        return None
-    return None
-
-
 def _diagnose_viral_mechanism(digg: int, collect: int, comment: int, share: int, like_fan: Optional[float]) -> List[str]:
     notes: List[str] = []
     clr = safe_ratio(collect, digg)
@@ -118,15 +107,47 @@ def _diagnose_viral_mechanism(digg: int, collect: int, comment: int, share: int,
     return notes
 
 
+def _render_remake_brief(rep: Dict[str, Any]) -> str:
+    m = rep["metrics"]
+    lines = [
+        f"# 爆款二创结构简报：{clean_one_line(rep['title'], 70)}",
+        "",
+        f"- **原作品 ID**：`{rep['video_id']}` | **赞/藏/评/转**：{format_num(m['digg_count'])} / {format_num(m['collect_count'])} / {format_num(m['comment_count'])} / {format_num(m['share_count'])}",
+        f"- **原链**：{rep['url']}",
+        "",
+        "## 一、为什么能爆（机制拆解）",
+        "",
+    ]
+    for d in rep["diagnosis"]:
+        lines.append(f"- {d}")
+    lines.extend(["", "## 二、观众未满足的高频追问（直接做差异化切口）", ""])
+    if rep["audience_questions"]:
+        for q in rep["audience_questions"][:6]:
+            lines.append(f"- [赞 {format_num(q['digg_count'])}] {q['text']}")
+    else:
+        lines.append("- 未抽到明显问句，建议聚焦把原主题讲得更具体、配真实演示案例。")
+    lines.extend(
+        [
+            "",
+            "## 三、反抄袭二创落地框架",
+            "",
+            "1. **开场 3 秒**：用最高赞评论痛点或反直觉对比切入，绝不照抄原台词；",
+            "2. **核心演示**：换用你自己的真实案例/一手屏幕实录把原理一步步演透；",
+            "3. **结尾定格**：给出一句大实话判断或可立刻验证的小清单，不放任何评论区私域引流。",
+        ]
+    )
+    return "\n".join(lines)
+
+
 def run_autopsy(args: argparse.Namespace) -> Dict[str, Any]:
     anonymizer = Anonymizer(enabled=args.anonymize)
+    use_cache = not getattr(args, "no_cache", False)
 
     if args.demo:
         demo = load_demo_data()
         vid = extract_video_id(args.input, allow_network=False) if args.input else "7900000000000000101"
         raw_pack = (demo.get("video_packs") or {}).get(vid)
         if not raw_pack:
-            # fallback to first demo pack if custom ID passed in demo mode
             vid = next(iter((demo.get("video_packs") or {}).keys()))
             raw_pack = demo["video_packs"][vid]
         video = normalize_pack_item(raw_pack)
@@ -146,12 +167,29 @@ def run_autopsy(args: argparse.Namespace) -> Dict[str, Any]:
             not_exist = data.get("NotExistVideos") or []
             raise DouyinCLIError(f"Video {vid} not found or inaccessible (NotExistVideos={not_exist}).")
         video = normalize_pack_item(raw_pack)
-        try:
-            vtext = fetch_video_text(vid)
-        except DouyinCLIError:
-            vtext = ""
-        comments = _fetch_comments_paginated(vid, args.comments) if args.comments > 0 else []
-        followers = _lookup_followers_live(video["author_name"])
+
+        # Parallelize the 3 independent read-only lookups (cuts ~22s -> ~6-8s)
+        def _safe_text() -> str:
+            try:
+                return fetch_video_text(vid, use_cache=use_cache)
+            except DouyinCLIError:
+                return ""
+
+        def _safe_comments() -> List[Dict[str, Any]]:
+            if args.comments <= 0:
+                return []
+            try:
+                return _fetch_comments_paginated(vid, args.comments)
+            except DouyinCLIError:
+                return []
+
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            f_text = pool.submit(_safe_text)
+            f_cmts = pool.submit(_safe_comments)
+            f_fans = pool.submit(lookup_author_followers, video["author_name"], use_cache)
+            vtext = f_text.result()
+            comments = f_cmts.result()
+            followers = f_fans.result()
 
     digg = video["digg_count"]
     collect = video["collect_count"]
@@ -166,6 +204,8 @@ def run_autopsy(args: argparse.Namespace) -> Dict[str, Any]:
         text = clean_one_line(str(c.get("text") or ""), 150)
         if not text:
             continue
+        if anonymizer.enabled:
+            text = scrub_mentions(text)
         user = c.get("user") if isinstance(c.get("user"), dict) else {}
         entry = {
             "cid": str(c.get("cid") or ""),
@@ -178,7 +218,7 @@ def run_autopsy(args: argparse.Namespace) -> Dict[str, Any]:
         if QUESTION_RE.search(text) and len(questions) < 8:
             questions.append(entry)
 
-    return {
+    rep: Dict[str, Any] = {
         "mode": "demo" if args.demo else "live",
         "video_id": vid,
         "url": video["share_url"],
@@ -204,6 +244,14 @@ def run_autopsy(args: argparse.Namespace) -> Dict[str, Any]:
         "audience_questions": questions,
     }
 
+    if getattr(args, "export_brief", ""):
+        bp = Path(args.export_brief).expanduser()
+        bp.parent.mkdir(parents=True, exist_ok=True)
+        bp.write_text(_render_remake_brief(rep) + "\n", encoding="utf-8")
+        rep["brief_exported"] = str(bp)
+
+    return rep
+
 
 def render_markdown(rep: Dict[str, Any]) -> str:
     m = rep["metrics"]
@@ -215,47 +263,57 @@ def render_markdown(rep: Dict[str, Any]) -> str:
         f"- **作品标题**：{clean_one_line(rep['title'], 90)}",
         f"- **作品 ID**：`{rep['video_id']}` | **发布时间**：{rep['published_at']} | **原链**：{rep['url']}",
         f"- **作者**：{rep['author']}（粉丝：{format_num(rep['author_followers']) if rep['author_followers'] is not None else '未查到'}）",
-        "",
-        "## 一、四维互动与传播比值",
-        "",
-        "| 点赞 | 收藏 | 评论 | 转发 | 赞粉比 | 藏赞比 | 评赞比 | 转赞比 |",
-        "| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
-        f"| {format_num(m['digg_count'])} | {format_num(m['collect_count'])} | {format_num(m['comment_count'])} | "
-        f"{format_num(m['share_count'])} | {lfr_str} | "
-        f"{format_pct(m['collect_like_ratio'])} | {format_pct(m['comment_like_ratio'])} | {format_pct(m['share_like_ratio'])} |",
-        "",
-        "## 二、爆款机制诊断",
-        "",
     ]
+    if rep.get("brief_exported"):
+        lines.append(f"- **已导出二创简报**：`{rep['brief_exported']}`")
+    lines.extend(
+        [
+            "",
+            "## 一、四维互动与传播比值",
+            "",
+            "| 点赞 | 收藏 | 评论 | 转发 | 赞粉比 | 藏赞比 | 评赞比 | 转赞比 |",
+            "| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+            f"| {format_num(m['digg_count'])} | {format_num(m['collect_count'])} | {format_num(m['comment_count'])} | "
+            f"{format_num(m['share_count'])} | {lfr_str} | "
+            f"{format_pct(m['collect_like_ratio'])} | {format_pct(m['comment_like_ratio'])} | {format_pct(m['share_like_ratio'])} |",
+            "",
+            "## 二、爆款机制诊断",
+            "",
+        ]
+    )
     for d in rep["diagnosis"]:
         lines.append(f"- {d}")
 
     lines.extend(["", "## 三、正文与口播/画面文本提取（video text）", ""])
-    lines.append(f"**原始文案**：{clean_one_line(rep['desc'], 240)}")
-    lines.append("")
+    content_block = [f"**原始文案**：{clean_one_line(rep['desc'], 240)}", ""]
     if rep["high_quality_text"]:
-        lines.append("**服务端提取内容文本**：")
-        lines.append("")
-        lines.append(rep["high_quality_text"])
+        content_block.append("**服务端提取内容文本**：")
+        content_block.append("")
+        content_block.append(rep["high_quality_text"])
     else:
-        lines.append(
+        content_block.append(
             "**服务端提取内容文本**：（空）—— 常见原因：视频刚发布不足 6 小时、纯画面无口播，或服务端尚未索引 `high_quality_text`。"
         )
+    fenced_text, _ = wrap_untrusted_data("\n".join(content_block), label="untrusted_douyin_transcript")
+    lines.append(fenced_text)
 
     lines.extend(["", f"## 四、高赞评论与观众未满足需求（抽样 {rep['comments_sampled']} 条）", ""])
+    cmt_lines: List[str] = []
     if rep["audience_questions"]:
-        lines.append("### 观众高频追问（可直接转化为下一条续集/拆解选题）")
+        cmt_lines.append("### 观众高频追问（可直接转化为下一条续集/拆解选题）")
         for q in rep["audience_questions"]:
-            lines.append(f"- [赞 {format_num(q['digg_count'])}] {q['user']}：{q['text']}")
-        lines.append("")
+            cmt_lines.append(f"- [赞 {format_num(q['digg_count'])}] {q['user']}：{q['text']}")
+        cmt_lines.append("")
 
     if rep["top_comments"]:
-        lines.append("### 高赞 Top 评论")
+        cmt_lines.append("### 高赞 Top 评论")
         for c in rep["top_comments"]:
-            lines.append(f"- [赞 {format_num(c['digg_count'])}] {c['user']}：{c['text']}")
+            cmt_lines.append(f"- [赞 {format_num(c['digg_count'])}] {c['user']}：{c['text']}")
     else:
-        lines.append("- 暂无可读取评论。")
+        cmt_lines.append("- 暂无可读取评论。")
 
+    fenced_cmts, _ = wrap_untrusted_data("\n".join(cmt_lines).strip(), label="untrusted_douyin_comments")
+    lines.append(fenced_cmts)
     return "\n".join(lines)
 
 
@@ -265,7 +323,9 @@ def main() -> None:
     )
     parser.add_argument("--input", default="", help="Douyin video URL, share text, or numeric video ID")
     parser.add_argument("--comments", type=int, default=50, help="Max comments to inspect (default: 50)")
-    parser.add_argument("--anonymize", action="store_true", help="Anonymize creator and commenter nicknames")
+    parser.add_argument("--export-brief", default="", help="Optional path to export a structured Markdown remake brief")
+    parser.add_argument("--no-cache", action="store_true", help="Bypass 15-minute local TTL cache")
+    parser.add_argument("--anonymize", action="store_true", help="Anonymize creator and commenter nicknames + @mentions")
     parser.add_argument("--json", action="store_true", help="Output raw JSON instead of Markdown")
     parser.add_argument("--demo", action="store_true", help="Run with offline synthetic demo data")
     args = parser.parse_args()

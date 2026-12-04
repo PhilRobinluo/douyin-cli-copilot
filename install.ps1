@@ -2,6 +2,7 @@
 param(
     [string]$InstallDir = (Join-Path $env:USERPROFILE ".agents\skills\douyin-cli-copilot"),
     [string]$RepoUrl = "https://github.com/PhilRobinluo/douyin-cli-copilot.git",
+    [switch]$WithOfficialCli,
     [switch]$SkipClaudeLink
 )
 
@@ -62,6 +63,14 @@ if (-not $SkipClaudeLink) {
     }
 }
 
+if ($WithOfficialCli) {
+    Write-Info "Downloading official douyin-open-cli installer..."
+    $installer = Join-Path $env:TEMP "douyin-open-cli-install.ps1"
+    Invoke-WebRequest -UseBasicParsing "https://lf-aihub.douyinpic.com/obj/developer/douyin-open-cli/install.ps1" -OutFile $installer
+    powershell.exe -NoProfile -ExecutionPolicy Bypass -File $installer -Force -AddToPath
+    Write-Ok "Official douyin-open-cli installation finished (restart shell if PATH was updated)."
+}
+
 $cliCmd = Get-Command douyin-open-cli -ErrorAction SilentlyContinue
 $defaultWinCli = Join-Path $env:LOCALAPPDATA "douyin-open-cli\bin\douyin-open-cli.exe"
 if ($cliCmd) {
@@ -72,17 +81,20 @@ if ($cliCmd) {
     Write-Ok "Detected official CLI at $defaultWinCli : $ver"
 } else {
     Write-Warn "douyin-open-cli not found in PATH or %LOCALAPPDATA%\douyin-open-cli\bin."
-    Write-Info "You can still try every workflow offline with --demo."
+    Write-Info "Re-run with -WithOfficialCli or read $InstallDir\references\install-and-auth.md."
+    Write-Info "You can still try all 7 workflows offline right now with --demo."
 }
 
 Write-Host ""
 Write-Host "Installation complete." -ForegroundColor White
-Write-Host "Quick try (offline demo):"
-Write-Host "  python `"$InstallDir\scripts\viral_radar.py`" --demo"
-Write-Host "  python `"$InstallDir\scripts\video_autopsy.py`" --demo"
-Write-Host "  python `"$InstallDir\scripts\favorites_rescue.py`" --demo"
-Write-Host "  python `"$InstallDir\scripts\comment_guard.py`" --demo"
-Write-Host "  python `"$InstallDir\scripts\mirror_digest.py`" --demo"
-Write-Host "  python `"$InstallDir\scripts\works_review.py`" review --demo"
+Write-Host "Quick preflight & offline demo:"
+Write-Host "  python `"$InstallDir\scripts\dy.py`" doctor"
+Write-Host "  python `"$InstallDir\scripts\dy.py`" radar --demo"
+Write-Host "  python `"$InstallDir\scripts\dy.py`" autopsy --demo"
+Write-Host "  python `"$InstallDir\scripts\dy.py`" rescue --demo"
+Write-Host "  python `"$InstallDir\scripts\dy.py`" guard --demo"
+Write-Host "  python `"$InstallDir\scripts\dy.py`" mirror --demo"
+Write-Host "  python `"$InstallDir\scripts\dy.py`" review --demo"
+Write-Host "  python `"$InstallDir\scripts\dy.py`" avatar status --demo"
 Write-Host ""
 Write-Host "Skill guide: $InstallDir\SKILL.md"

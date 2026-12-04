@@ -1,0 +1,124 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="420" viewBox="0 0 1200 420" role="img" aria-label="Douyin CLI Copilot v2.0 Architecture Banner">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#090D16"/>
+      <stop offset="55%" stop-color="#0F172A"/>
+      <stop offset="100%" stop-color="#111827"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#22D3EE"/>
+      <stop offset="50%" stop-color="#38BDF8"/>
+      <stop offset="100%" stop-color="#F43F5E"/>
+    </linearGradient>
+    <linearGradient id="cardGrad" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1E293B" stop-opacity="0.72"/>
+      <stop offset="100%" stop-color="#0F172A" stop-opacity="0.92"/>
+    </linearGradient>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M 32 0 L 0 0 0 32" fill="none" stroke="#1E293B" stroke-width="0.8" stroke-opacity="0.45"/>
+    </pattern>
+  </defs>
+
+  <rect width="1200" height="420" rx="18" fill="url(#bg)"/>
+  <rect width="1200" height="420" rx="18" fill="url(#grid)"/>
+  <rect x="0" y="0" width="1200" height="4" rx="2" fill="url(#accent)"/>
+
+  <!-- Subtle radial ambient glow -->
+  <circle cx="190" cy="70" r="180" fill="#22D3EE" fill-opacity="0.07"/>
+  <circle cx="1020" cy="340" r="200" fill="#F43F5E" fill-opacity="0.07"/>
+
+  <!-- Top Pill Badge -->
+  <rect x="52" y="34" width="408" height="30" rx="15" fill="#0F172A" stroke="#22D3EE" stroke-opacity="0.55" stroke-width="1.2"/>
+  <circle cx="72" cy="49" r="4.5" fill="#22D3EE"/>
+  <text x="86" y="54" fill="#A5F3FC" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif" font-size="13" font-weight="600" letter-spacing="0.4">OFFICIAL DOUYIN-OPEN-CLI AGENT COPILOT · v2.0</text>
+
+  <!-- Right Pills -->
+  <rect x="854" y="34" width="140" height="30" rx="15" fill="#1E293B" stroke="#334155" stroke-width="1"/>
+  <text x="924" y="54" text-anchor="middle" fill="#E2E8F0" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="600">0 PIP DEPS</text>
+  <rect x="1008" y="34" width="140" height="30" rx="15" fill="#1E293B" stroke="#334155" stroke-width="1"/>
+  <text x="1078" y="54" text-anchor="middle" fill="#34D399" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="12" font-weight="600">3–5x PARALLEL</text>
+
+  <!-- Title & Subtitle -->
+  <text x="52" y="122" fill="#F8FAFC" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif" font-size="44" font-weight="800" letter-spacing="-0.5">Douyin CLI Copilot</text>
+  <text x="488" y="122" fill="url(#accent)" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif" font-size="34" font-weight="700">抖音 CLI 全栈副驾</text>
+  <text x="52" y="158" fill="#94A3B8" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif" font-size="17">
+    把字节官方 douyin-open-cli 升级为可对话、并发加速、带纵深防注入护栏的创作、研究与 AI 分身副驾
+  </text>
+
+  <!-- 7 Workflow Cards Grid (Row 1: 4 cards, Row 2: 3 cards + Safety Card) -->
+  <!-- Row 1 -->
+  <g transform="translate(52, 188)">
+    <rect width="260" height="86" rx="12" fill="url(#cardGrad)" stroke="#334155" stroke-width="1.2"/>
+    <path d="M 20 28 A 8 8 0 1 1 36 28 A 8 8 0 1 1 20 28 M 28 24 L 28 28 L 31 30" fill="none" stroke="#22D3EE" stroke-width="1.8" stroke-linecap="round"/>
+    <text x="48" y="32" fill="#F1F5F9" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="15" font-weight="700">01 黑马雷达 &amp; 增量监控</text>
+    <text x="20" y="56" fill="#94A3B8" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12.5">视频/图文 · 时长筛选 · 赞粉比</text>
+    <text x="20" y="74" fill="#38BDF8" font-family="'SF Mono', Menlo, monospace" font-size="11.5">dy.py radar --watchlist --brief</text>
+  </g>
+
+  <g transform="translate(330, 188)">
+    <rect width="260" height="86" rx="12" fill="url(#cardGrad)" stroke="#334155" stroke-width="1.2"/>
+    <circle cx="28" cy="27" r="7" fill="none" stroke="#22D3EE" stroke-width="1.8"/>
+    <path d="M 33 32 L 38 37" stroke="#22D3EE" stroke-width="1.8" stroke-linecap="round"/>
+    <text x="48" y="32" fill="#F1F5F9" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="15" font-weight="700">02 丢链接全维解剖</text>
+    <text x="20" y="56" fill="#94A3B8" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12.5">三路并发 · 口播文本 · 痛点追问</text>
+    <text x="20" y="74" fill="#38BDF8" font-family="'SF Mono', Menlo, monospace" font-size="11.5">dy.py autopsy --input URL</text>
+  </g>
+
+  <g transform="translate(608, 188)">
+    <rect width="260" height="86" rx="12" fill="url(#cardGrad)" stroke="#334155" stroke-width="1.2"/>
+    <path d="M 21 22 H 35 V 36 L 28 31 L 21 36 Z" fill="none" stroke="#34D399" stroke-width="1.8" stroke-linejoin="round"/>
+    <text x="48" y="32" fill="#F1F5F9" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="15" font-weight="700">03 收藏夹免下载救援</text>
+    <text x="20" y="56" fill="#94A3B8" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12.5">微秒游标 · 零占盘 · 主题归档</text>
+    <text x="20" y="74" fill="#34D399" font-family="'SF Mono', Menlo, monospace" font-size="11.5">dy.py rescue --with-text 10</text>
+  </g>
+
+  <g transform="translate(886, 188)">
+    <rect width="262" height="86" rx="12" fill="url(#cardGrad)" stroke="#F43F5E" stroke-opacity="0.55" stroke-width="1.2"/>
+    <path d="M 28 19 L 36 22 V 29 C 36 33.5 32.5 36.5 28 38 C 23.5 36.5 20 33.5 20 29 V 22 Z" fill="none" stroke="#F43F5E" stroke-width="1.8" stroke-linejoin="round"/>
+    <text x="48" y="32" fill="#F1F5F9" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="15" font-weight="700">04 评论区 8 层防注入</text>
+    <text x="20" y="56" fill="#94A3B8" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12.5">隐写剥离 · 沉默防暴露 · 防重回</text>
+    <text x="20" y="74" fill="#FDA4AF" font-family="'SF Mono', Menlo, monospace" font-size="11.5">dy.py guard --dry-run</text>
+  </g>
+
+  <!-- Row 2 -->
+  <g transform="translate(52, 290)">
+    <rect width="260" height="86" rx="12" fill="url(#cardGrad)" stroke="#334155" stroke-width="1.2"/>
+    <rect x="20" y="20" width="16" height="16" rx="3" fill="none" stroke="#A78BFA" stroke-width="1.8"/>
+    <path d="M 24 28 H 32 M 28 24 V 32" stroke="#A78BFA" stroke-width="1.8" stroke-linecap="round"/>
+    <text x="48" y="32" fill="#F1F5F9" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="15" font-weight="700">05 照妖镜 &amp; 今日速览</text>
+    <text x="20" y="56" fill="#94A3B8" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12.5">视频/搜索/直播/互关 · 免刷日报</text>
+    <text x="20" y="74" fill="#C4B5FD" font-family="'SF Mono', Menlo, monospace" font-size="11.5">dy.py mirror --mode both</text>
+  </g>
+
+  <g transform="translate(330, 290)">
+    <rect width="260" height="86" rx="12" fill="url(#cardGrad)" stroke="#334155" stroke-width="1.2"/>
+    <path d="M 20 35 L 25 27 L 30 31 L 36 21" fill="none" stroke="#FBBF24" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="48" y="32" fill="#F1F5F9" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="15" font-weight="700">06 作品复盘 &amp; 私密预演</text>
+    <text x="20" y="56" fill="#94A3B8" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12.5">四象限 · 二次起量 · 锁死非公开</text>
+    <text x="20" y="74" fill="#FDE68A" font-family="'SF Mono', Menlo, monospace" font-size="11.5">dy.py review --track</text>
+  </g>
+
+  <g transform="translate(608, 290)">
+    <rect width="260" height="86" rx="12" fill="url(#cardGrad)" stroke="#22D3EE" stroke-opacity="0.55" stroke-width="1.2"/>
+    <circle cx="28" cy="24" r="4.5" fill="none" stroke="#22D3EE" stroke-width="1.8"/>
+    <path d="M 20 36 C 20 31.5 23.5 29.5 28 29.5 C 32.5 29.5 36 31.5 36 36" fill="none" stroke="#22D3EE" stroke-width="1.8" stroke-linecap="round"/>
+    <text x="48" y="32" fill="#F1F5F9" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="15" font-weight="700">07 AI 分身驾驶舱</text>
+    <rect x="192" y="17" width="46" height="18" rx="9" fill="#22D3EE" fill-opacity="0.18" stroke="#22D3EE" stroke-opacity="0.7" stroke-width="1"/>
+    <text x="215" y="30" text-anchor="middle" fill="#67E8F9" font-family="'SF Mono', Menlo, monospace" font-size="10" font-weight="700">NEW</text>
+    <text x="20" y="56" fill="#94A3B8" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12.5">三场景状态 · 人设 · ZIP 防泄密</text>
+    <text x="20" y="74" fill="#67E8F9" font-family="'SF Mono', Menlo, monospace" font-size="11.5">dy.py avatar status</text>
+  </g>
+
+  <g transform="translate(886, 290)">
+    <rect width="262" height="86" rx="12" fill="url(#cardGrad)" stroke="#34D399" stroke-opacity="0.5" stroke-width="1.2"/>
+    <path d="M 21 28 L 26 33 L 35 23" fill="none" stroke="#34D399" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+    <text x="48" y="32" fill="#F1F5F9" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="15" font-weight="700">00 一键体检 &amp; 自进化</text>
+    <text x="20" y="56" fill="#94A3B8" font-family="-apple-system, 'PingFang SC', sans-serif" font-size="12.5">Scope 矩阵 · 跨平台 · 离线 --demo</text>
+    <text x="20" y="74" fill="#6EE7B7" font-family="'SF Mono', Menlo, monospace" font-size="11.5">dy.py doctor --check-update</text>
+  </g>
+
+  <!-- Footer Compatibility Strip -->
+  <text x="52" y="401" fill="#64748B" font-family="'SF Mono', Menlo, Consolas, monospace" font-size="12">
+    Works out-of-the-box with: Claude Code · Antigravity · Cursor · Codex · WorkBuddy · Doubao Work  |  macOS · Linux · Windows
+  </text>
+</svg>

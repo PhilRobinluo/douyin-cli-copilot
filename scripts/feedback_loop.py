@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
 """Transparent GitHub Star state machine & sanitized Issue feedback loop (stdlib only).
 
-Follows production star-prompt safety rules:
+Production guarantees:
 - Non-interactive gh invocation: GH_PROMPT_DISABLED=1, GH_TELEMETRY=false, timeout=15s.
 - HTTP 200/204 -> completed=true (permanently silent).
 - Explicit HTTP 404 -> confirmed unstarred & gh authenticated (ready_gh).
 - Any other failure (missing gh / unauth / timeout) -> fallback web mode + 3-day cooldown (never marks completed).
+- Action-count threshold doubling (35 -> 70 -> 140) is wired and persisted cleanly.
 - Never executes PUT star silently without explicit user authorization (--authorized).
-- Sanitizes all local paths, OS username, tokens, cookies, open_ids, emails, and phones before Issue preview/submission.
+- Local user lessons write to ~/.local/state/douyin-cli-copilot/local-lessons.md so git pull --ff-only NEVER breaks.
+- Sanitizes all local paths, OS username, tokens, cookies, open_ids, JWTs, emails, and phones before Issue preview/submission.
 """
 
 from __future__ import annotations
@@ -26,7 +28,7 @@ import urllib.parse
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
-from dy_common import REPO_ROOT, REPO_SLUG, REPO_URL, resolve_cli_bin, sanitize_text
+from dy_common import REPO_ROOT, REPO_SLUG, REPO_URL, resolve_cli_bin, sanitize_text, state_dir
 
 STAR_GH_TIMEOUT_SEC = 15
 COOLDOWN_DAYS = 3
@@ -38,12 +40,11 @@ def _state_file_path() -> Path:
     override = os.environ.get("DOUYIN_COPILOT_STATE_FILE", "").strip()
     if override:
         return Path(override).expanduser()
-    xdg_state = os.environ.get("XDG_STATE_HOME", "").strip()
-    if xdg_state:
-        base = Path(xdg_state).expanduser()
-    else:
-        base = Path.home() / ".local" / "state"
-    return base / "douyin-cli-copilot" / "feedback-state.json"
+    return state_dir() / "feedback-state.json"
+
+
+def _local_lessons_path() -> Path:
+    return state_dir() / "local-lessons.md"
 
 
 def _load_state() -> Dict[str, Any]:
@@ -125,10 +126,31 @@ def _is_cooldown_active(state: Dict[str, Any], now: float) -> bool:
     return isinstance(until, (int, float)) and until > now
 
 
+def _is_threshold_pending(state: Dict[str, Any]) -> bool:
+    """After a prior deferral, require enough new successful actions before re-prompting."""
+    if state.get("starPromptDeferredUntil") is None and int(state.get("starPromptBaselineCount") or 0) == 0:
+        return False
+    delta = int(state.get("starPromptActionCount") or 0) - int(state.get("starPromptBaselineCount") or 0)
+    target = int(state.get("starPromptNextThreshold") or INITIAL_THRESHOLD)
+    return delta < target
+
+
 def _apply_cooldown(state: Dict[str, Any], now: float) -> None:
     state["starPromptDeferredUntil"] = int(now + COOLDOWN_SEC)
     state["starPromptNextThreshold"] = int(state.get("starPromptNextThreshold") or INITIAL_THRESHOLD) * 2
     state["starPromptBaselineCount"] = int(state.get("starPromptActionCount") or 0)
+
+
+def cmd_record_action(args: argparse.Namespace) -> Dict[str, Any]:
+    state = _load_state()
+    inc = max(1, int(args.count))
+    state["starPromptActionCount"] = int(state.get("starPromptActionCount") or 0) + inc
+    _save_state(state)
+    return {
+        "status": "recorded",
+        "action_count": state["starPromptActionCount"],
+        "next_threshold": state["starPromptNextThreshold"],
+    }
 
 
 def cmd_check_star(args: argparse.Namespace) -> Dict[str, Any]:
@@ -146,6 +168,10 @@ def cmd_check_star(args: argparse.Namespace) -> Dict[str, Any]:
         }
 
     state = _load_state()
+    if getattr(args, "record_action", False):
+        state["starPromptActionCount"] = int(state.get("starPromptActionCount") or 0) + 1
+        _save_state(state)
+
     if state.get("starPromptCompleted"):
         return {
             "mode": "live",
@@ -167,6 +193,20 @@ def cmd_check_star(args: argparse.Namespace) -> Dict[str, Any]:
             "should_prompt": False,
             "deferred_until": until_iso,
             "message": f"Star prompt is in 3-day cooldown until {until_iso}. Do not interrupt user.",
+        }
+
+    if _is_threshold_pending(state):
+        remaining = int(state["starPromptNextThreshold"]) - (
+            int(state.get("starPromptActionCount") or 0) - int(state.get("starPromptBaselineCount") or 0)
+        )
+        return {
+            "mode": "live",
+            "repo": REPO_SLUG,
+            "repo_url": REPO_URL,
+            "status": "threshold_pending",
+            "should_prompt": False,
+            "remaining_actions": max(1, remaining),
+            "message": f"Deferral backoff active ({remaining} more successful actions before next prompt). Stay silent.",
         }
 
     starred = probe_repo_starred()
@@ -245,7 +285,7 @@ def cmd_star(args: argparse.Namespace) -> Dict[str, Any]:
             "status": "deferred",
             "cooldown_days": COOLDOWN_DAYS,
             "next_threshold": state["starPromptNextThreshold"],
-            "message": f"Deferred star prompt for {COOLDOWN_DAYS} days.",
+            "message": f"Deferred star prompt for {COOLDOWN_DAYS} days (next threshold: {state['starPromptNextThreshold']} actions).",
         }
 
     if not args.authorized:
@@ -272,7 +312,6 @@ def cmd_star(args: argparse.Namespace) -> Dict[str, Any]:
             state["starPromptDeferredUntil"] = None
             _save_state(state)
             return {"status": "starred", "starred": True, "repo_url": REPO_URL, "message": detail}
-        # Direct star failed: fall back to web URL without marking completed
         _apply_cooldown(state, now)
         _save_state(state)
         return {
@@ -309,8 +348,9 @@ def _collect_safe_env_summary() -> str:
     )
 
 
-def _append_local_lesson(title: str, detail: str) -> str:
-    lessons_path = REPO_ROOT / "experience" / "lessons.md"
+def _append_local_lesson(title: str, detail: str, write_repo: bool = False) -> str:
+    """Append sanitized lesson to user state dir by default so git pull --ff-only stays clean."""
+    lessons_path = (REPO_ROOT / "experience" / "lessons.md") if write_repo else _local_lessons_path()
     clean_title = sanitize_text(title).strip()
     clean_detail = sanitize_text(detail).strip()
     if not clean_title or not clean_detail:
@@ -318,10 +358,10 @@ def _append_local_lesson(title: str, detail: str) -> str:
     if lessons_path.is_file():
         existing = lessons_path.read_text(encoding="utf-8")
         if clean_title in existing:
-            return "Lesson already recorded in experience/lessons.md"
+            return f"Lesson already recorded in {sanitize_text(str(lessons_path))}"
     else:
         lessons_path.parent.mkdir(parents=True, exist_ok=True)
-        existing = "# Experience & Field Lessons\n"
+        existing = "# Local Experience & Field Lessons (User State — Safe for git pull)\n"
 
     today = dt.date.today().isoformat()
     block = f"\n### [{today}] {clean_title}\n\n- {clean_detail}\n"
@@ -337,7 +377,7 @@ def cmd_report_issue(args: argparse.Namespace) -> Dict[str, Any]:
         demo_local_path = str(Path.home() / "workspace" / "douyin-test")
         raw_body = raw_body or (
             f"Tested in {demo_local_path} with access_token=example_session_value_01 "
-            "and open_id=demo_uid_999999. Switching to search all works reliably."
+            "and open_id=_000DemoOpenIdExample1234567890. Switching to search all works reliably."
         )
 
     if not raw_title or not raw_body:
@@ -366,7 +406,11 @@ def cmd_report_issue(args: argparse.Namespace) -> Dict[str, Any]:
 
     lesson_note = ""
     if args.lesson and not args.demo:
-        lesson_note = _append_local_lesson(raw_title, args.lesson)
+        lesson_note = _append_local_lesson(
+            raw_title,
+            args.lesson,
+            write_repo=bool(getattr(args, "write_repo_lesson", False)),
+        )
 
     if args.demo or not args.submit:
         return {
@@ -378,10 +422,9 @@ def cmd_report_issue(args: argparse.Namespace) -> Dict[str, Any]:
             "sanitized_body": full_body,
             "prefilled_issue_url": prefilled_url,
             "lesson_note": lesson_note,
-            "message": "Preview only (all paths/tokens/open_ids sanitized). Show to user for confirmation, then re-run with --submit (or open prefilled_issue_url).",
+            "message": "Preview only (all paths/tokens/open_ids/JWTs sanitized). Show to user for confirmation, then re-run with --submit (or open prefilled_issue_url).",
         }
 
-    # Submit via gh CLI when --submit is explicitly passed
     rc, stdout, stderr = _run_gh(
         ["issue", "create", "--repo", REPO_SLUG, "--title", clean_title, "--body", full_body, "--label", label],
         timeout=20,
@@ -427,8 +470,13 @@ def main() -> None:
     sub = parser.add_subparsers(dest="command", required=True)
 
     p_check = sub.add_parser("check-star", help="Check star status / cooldown without prompting or mutating GitHub")
+    p_check.add_argument("--record-action", action="store_true", help="Increment successful workflow action counter")
     p_check.add_argument("--json", action="store_true", help="Output JSON")
     p_check.add_argument("--demo", action="store_true", help="Simulate check-star offline")
+
+    p_rec = sub.add_parser("record-action", help="Increment successful action counter for deferral backoff")
+    p_rec.add_argument("--count", type=int, default=1, help="Number of actions to record")
+    p_rec.add_argument("--json", action="store_true", help="Output JSON")
 
     p_star = sub.add_parser("star", help="Star repository via gh CLI (requires explicit --authorized) or set cooldown")
     p_star.add_argument("--authorized", action="store_true", help="Explicit user consent confirmed")
@@ -441,7 +489,8 @@ def main() -> None:
     p_issue.add_argument("--type", choices=["bug", "feature"], default="bug", help="Issue category")
     p_issue.add_argument("--title", default="", help="Issue title")
     p_issue.add_argument("--body", default="", help="Issue description (auto-sanitized)")
-    p_issue.add_argument("--lesson", default="", help="Optional general pitfall lesson to record in experience/lessons.md")
+    p_issue.add_argument("--lesson", default="", help="Optional general pitfall lesson (saved safely to user state dir)")
+    p_issue.add_argument("--write-repo-lesson", action="store_true", help="Maintainer-only: write lesson into repo experience/lessons.md")
     p_issue.add_argument("--submit", action="store_true", help="Actually submit via gh issue create after user confirms preview")
     p_issue.add_argument("--json", action="store_true", help="Output JSON")
     p_issue.add_argument("--demo", action="store_true", help="Preview sanitization offline with synthetic dirty input")
@@ -450,6 +499,8 @@ def main() -> None:
     try:
         if args.command == "check-star":
             res = cmd_check_star(args)
+        elif args.command == "record-action":
+            res = cmd_record_action(args)
         elif args.command == "star":
             res = cmd_star(args)
         else:
