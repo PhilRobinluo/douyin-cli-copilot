@@ -36,6 +36,15 @@ from typing import Any, Callable, Dict, Iterable, List, Optional, Sequence, Tupl
 T = TypeVar("T")
 R = TypeVar("R")
 
+# Ensure UTF-8 console I/O on Windows (prevents cp1252/gbk UnicodeEncodeError on Chinese Markdown)
+for _stream_name in ("stdout", "stderr"):
+    _stream = getattr(sys, _stream_name, None)
+    if _stream is not None and hasattr(_stream, "reconfigure"):
+        try:
+            _stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
+
 REPO_ROOT = Path(__file__).resolve().parent.parent
 DEMO_DATA_PATH = REPO_ROOT / "data" / "demo-sample.json"
 REPO_SLUG = "PhilRobinluo/douyin-cli-copilot"

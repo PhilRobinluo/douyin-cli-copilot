@@ -22,6 +22,13 @@ import sys
 from pathlib import Path
 from typing import Dict, List, Tuple
 
+for _s in (sys.stdout, sys.stderr):
+    if _s is not None and hasattr(_s, "reconfigure"):
+        try:
+            _s.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
+
 SCRIPTS_DIR = Path(__file__).resolve().parent
 
 ROUTES: Dict[str, Tuple[str, List[str], str]] = {
