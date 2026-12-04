@@ -12,7 +12,7 @@
 [![Zero Pip Deps](https://img.shields.io/badge/Dependencies-Zero-06b6d4.svg)](#它能做与不能做实测清晰边界)
 [![Official CLI](https://img.shields.io/badge/Powered%20by-douyin--open--cli-f43f5e.svg)](references/install-and-auth.md)
 
-**简体中文** · [English](README_EN.md) · [能做与不能做](references/capabilities-and-boundaries.md) · [安装与扫码 SOP](references/install-and-auth.md) · [8 大功能详表](references/combos.md) · [更新日志](CHANGELOG.md)
+**简体中文** · [国内镜像落地页](https://douyin.luolaoshi.club) · [English](README_EN.md) · [能做与不能做](references/capabilities-and-boundaries.md) · [安装与扫码 SOP](references/install-and-auth.md) · [8 大功能详表](references/combos.md) · [更新日志](CHANGELOG.md)
 
 </div>
 
@@ -76,26 +76,32 @@
 
 ## 命令行一键安装
 
+> **国内免梯镜像站（推荐）**：**[https://douyin.luolaoshi.club](https://douyin.luolaoshi.club)**（Cloudflare 边缘加速，无需代理、无需 `git`，2 秒直装；也可直接从镜像页下载 `main.tar.gz` / `main.zip`）
+
 ### macOS / Linux
 
 ```bash
-# 仅装 Skill（可立刻 --demo 离线体验）
-curl -fsSL https://raw.githubusercontent.com/PhilRobinluo/douyin-cli-copilot/main/install.sh | bash
+# 国内免梯直装 Skill（推荐，2 秒完成）
+curl -fsSL https://douyin.luolaoshi.club/install.sh | bash
 
-# 一并安装/更新官方 douyin-open-cli（推荐）
+# 国内免梯直装 Skill + 同步安装/更新字节官方 douyin-open-cli（全家桶推荐）
+curl -fsSL https://douyin.luolaoshi.club/install.sh | bash -s -- --with-official-cli
+
+# GitHub 直连源（海外或已配代理环境）
 curl -fsSL https://raw.githubusercontent.com/PhilRobinluo/douyin-cli-copilot/main/install.sh | bash -s -- --with-official-cli
 ```
 
 ### Windows (PowerShell)
 
 ```powershell
-# 仅装 Skill
-irm https://raw.githubusercontent.com/PhilRobinluo/douyin-cli-copilot/main/install.ps1 | iex
+# 国内免梯直装 Skill（推荐，无需 git）
+irm https://douyin.luolaoshi.club/install.ps1 | iex
 
-# 一并安装官方 douyin-open-cli
-$s = Join-Path $env:TEMP "douyin-copilot-install.ps1"
-irm https://raw.githubusercontent.com/PhilRobinluo/douyin-cli-copilot/main/install.ps1 -OutFile $s
-& $s -WithOfficialCli
+# 国内免梯直装 Skill + 同步安装官方 douyin-open-cli
+$env:WITH_OFFICIAL_CLI='1'; irm https://douyin.luolaoshi.club/install.ps1 | iex
+
+# GitHub 直连源（海外或已配代理环境）
+irm https://raw.githubusercontent.com/PhilRobinluo/douyin-cli-copilot/main/install.ps1 | iex
 ```
 
 > 详细跨平台安装、Agent 弹二维码 SOP、Windows 升级差异（`install.ps1 -Force`）与沙箱 `DOUYIN_OPEN_CLI_AUTH_DIR` 见 [references/install-and-auth.md](references/install-and-auth.md)。

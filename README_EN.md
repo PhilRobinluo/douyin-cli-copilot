@@ -11,7 +11,7 @@
 [![Python 3.9+ Stdlib Only](https://img.shields.io/badge/Python-3.9%2B%20Stdlib%20Only-10b981.svg)](#quick-install)
 [![Zero Pip Deps](https://img.shields.io/badge/Dependencies-Zero-06b6d4.svg)](#core-workflows)
 
-[简体中文](README.md) · **English** · [Boundaries & FAQ](references/capabilities-and-boundaries.md) · [Install & QR Auth SOP](references/install-and-auth.md) · [Changelog](CHANGELOG.md)
+[简体中文](README.md) · [China Mirror](https://douyin.luolaoshi.club) · **English** · [Boundaries & FAQ](references/capabilities-and-boundaries.md) · [Install & QR Auth SOP](references/install-and-auth.md) · [Changelog](CHANGELOG.md)
 
 </div>
 
@@ -37,8 +37,11 @@ Zero third-party dependencies (pure Python 3.9+ stdlib — no Playwright, no Chr
 ## Quick Install
 
 ```bash
-# macOS / Linux (add --with-official-cli to also install douyin-open-cli)
+# macOS / Linux (GitHub upstream; add --with-official-cli to also install douyin-open-cli)
 curl -fsSL https://raw.githubusercontent.com/PhilRobinluo/douyin-cli-copilot/main/install.sh | bash -s -- --with-official-cli
+
+# Mainland China mirror (Cloudflare-accelerated, no VPN or git required)
+curl -fsSL https://douyin.luolaoshi.club/install.sh | bash -s -- --with-official-cli
 ```
 
 ```bash
