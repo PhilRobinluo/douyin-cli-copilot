@@ -36,10 +36,12 @@ jobs:
       - name: Run zero-dependency unittest suite
         run: python -m unittest discover -s tests -v
 
-      - name: Verify all 8 workflows + doctor + cards via unified dy.py (--demo)
+      - name: Verify all 9 workflows + doctor + peer watch + cards via unified dy.py (--demo)
         run: |
           python scripts/dy.py doctor --demo --json
+          python scripts/dy.py topic-check --demo --anonymize
           python scripts/dy.py account --demo --anonymize
+          python scripts/dy.py account watch-scan --demo --anonymize
           python scripts/dy.py radar --demo --anonymize
           python scripts/dy.py radar --demo --media-type image-text
           python scripts/dy.py autopsy --demo --anonymize

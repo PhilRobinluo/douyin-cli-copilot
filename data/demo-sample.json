@@ -700,5 +700,55 @@
         "UpdatedAt": 1796280120
       }
     }
+  },
+  "topic_validator_demo": {
+    "author_followers": {
+      "山间效率局": 8500,
+      "极客工具笔记": 14200,
+      "青云数据社": 380000,
+      "小橘生产力实验室": 6200
+    },
+    "items": [
+      {
+        "demo_age_days": 3,
+        "media_type": "video",
+        "ItemInfo": {
+          "BaseInfo": { "Id": 7900000000000000101, "CreateTime": 1796284800, "OpenUserId": "demo_author_001", "Desc": "别再手动刷对标了！用终端命令行 30 秒筛出 AI工作流 低粉黑马选题 #AI工作流 #效率工具", "ItemTitle": "命令行30秒筛出AI工作流黑马选题" },
+          "StatisticsInfo": { "DiggCountI64": 18600, "CommentCountI64": 940, "ShareCountI64": 4120, "CollectCount": 9850 },
+          "ShareInfo": { "Url": "https://www.douyin.com/video/7900000000000000101" }
+        },
+        "RelatedUserInfo": { "7900000000000000101.1": { "BaseInfo": { "OpenId": "demo_author_001", "Nickname": "山间效率局" } } }
+      },
+      {
+        "demo_age_days": 6,
+        "media_type": "video",
+        "ItemInfo": {
+          "BaseInfo": { "Id": 7900000000000000105, "CreateTime": 1796112000, "OpenUserId": "demo_author_005", "Desc": "3 分钟搭好 AI工作流 结构化输出，不再让 AI 回答东拉西扯 #AI工作流 #提示词工程", "ItemTitle": "3分钟搭好AI工作流结构化输出" },
+          "StatisticsInfo": { "DiggCountI64": 6850, "CommentCountI64": 430, "ShareCountI64": 1750, "CollectCount": 4980 },
+          "ShareInfo": { "Url": "https://www.douyin.com/video/7900000000000000105" }
+        },
+        "RelatedUserInfo": { "7900000000000000105.1": { "BaseInfo": { "OpenId": "demo_author_005", "Nickname": "小橘生产力实验室" } } }
+      },
+      {
+        "demo_age_days": 9,
+        "media_type": "video",
+        "ItemInfo": {
+          "BaseInfo": { "Id": 7900000000000000501, "CreateTime": 1796000000, "OpenUserId": "demo_author_004", "Desc": "大号复盘：个人知识库 为什么 90% 的人都搭半途而废 #个人知识库 #效率工具", "ItemTitle": "个人知识库为什么90%的人半途而废" },
+          "StatisticsInfo": { "DiggCountI64": 12400, "CommentCountI64": 540, "ShareCountI64": 1400, "CollectCount": 5200 },
+          "ShareInfo": { "Url": "https://www.douyin.com/video/7900000000000000501" }
+        },
+        "RelatedUserInfo": { "7900000000000000501.1": { "BaseInfo": { "OpenId": "demo_author_004", "Nickname": "青云数据社" } } }
+      },
+      {
+        "demo_age_days": 12,
+        "media_type": "video",
+        "ItemInfo": {
+          "BaseInfo": { "Id": 7900000000000000502, "CreateTime": 1795900000, "OpenUserId": "demo_author_004", "Desc": "个人知识库 从 0 到 1 完整结构图，38 万粉大号私藏方案 #个人知识库", "ItemTitle": "个人知识库从0到1完整结构图" },
+          "StatisticsInfo": { "DiggCountI64": 9200, "CommentCountI64": 310, "ShareCountI64": 980, "CollectCount": 4100 },
+          "ShareInfo": { "Url": "https://www.douyin.com/video/7900000000000000502" }
+        },
+        "RelatedUserInfo": { "7900000000000000502.1": { "BaseInfo": { "OpenId": "demo_author_004", "Nickname": "青云数据社" } } }
+      }
+    ]
   }
 }

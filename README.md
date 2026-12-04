@@ -2,7 +2,7 @@
 
 <img src="assets/hero-banner.svg" alt="Douyin CLI Copilot v2.1" width="100%" />
 
-# Douyin CLI Copilot（抖音官方 CLI 全栈运营副驾 v2.1）
+# Douyin CLI Copilot（抖音官方 CLI 全栈运营副驾 v2.2）
 
 **明确边界，在官方 `douyin-open-cli` 能力内把抖音运营做到最深、最快、最安全——零第三方依赖，大方开源**
 
@@ -12,19 +12,20 @@
 [![Zero Pip Deps](https://img.shields.io/badge/Dependencies-Zero-06b6d4.svg)](#它能做与不能做实测清晰边界)
 [![Official CLI](https://img.shields.io/badge/Powered%20by-douyin--open--cli-f43f5e.svg)](references/install-and-auth.md)
 
-**简体中文** · [国内镜像落地页](https://douyin.luolaoshi.club) · [English](README_EN.md) · [能做与不能做](references/capabilities-and-boundaries.md) · [安装与扫码 SOP](references/install-and-auth.md) · [8 大功能详表](references/combos.md) · [更新日志](CHANGELOG.md)
+**简体中文** · [国内镜像落地页](https://douyin.luolaoshi.club) · [English](README_EN.md) · [能做与不能做](references/capabilities-and-boundaries.md) · [安装与扫码 SOP](references/install-and-auth.md) · [9 大功能详表](references/combos.md) · [更新日志](CHANGELOG.md)
 
 </div>
 
 ---
 
-## 装进你的 AI Agent 以后，用大白话就能干这 9 件事
+## 装进你的 AI Agent 以后，用大白话就能干这 10 件事
 
 兼容 **Claude Code / Antigravity / Cursor / Codex / WorkBuddy / 豆包工作**，**零 `pip install`、零 Playwright 浏览器下载**：
 
 | 运营场景 | 你直接对 AI 这样说 | 底层自动执行（统一入口 `dy.py`） |
 | :--- | :--- | :--- |
-| **同行对标账号** | 「分析一下这个抖音账号靠什么系列起量」 | `dy.py account`：同名 `OpenUserId` 去重、拆**系列 vs 非系列赞中位数**、藏/转偏好、标题套路与发布节奏 |
+| **选题立项红绿灯** | 「先帮我用搜索结果验证法看这 3 个选题能不能做」 | **`dy.py topic-check`**（NEW）：搜近 30 天有没有**低粉爆款**——有就 `GO` 开拍，仅大号跑出亮 `CAUTION`，连 1 个都没有直接 `NO-GO` 止损 |
+| **同行对标 & 监控池** | 「把这个账号加入对标监控池，顺便拆它靠什么系列起量」 | **`dy.py account`** + **`watch-add/scan`**：`--hint` 领域消歧 + `OpenUserId` 去重、拆系列倍率、持久对标池每日抓 `[NEW]` / `[SURGING]` 异动 |
 | **低粉黑马雷达** | 「查近 7 天 1–5 分钟的 AI 工作流低粉黑马」 | `dy.py radar`：支持**视频 + 图文**双赛道、算赞粉比/藏赞比、`--watchlist` 跨日增量追踪、一键出二创简报 |
 | **丢链接拆爆款** | 「帮我拆解这条抖音链接」+ 分享口令 | `dy.py autopsy`：三路并发 6–8 秒拉齐四维比值、爆款机制、完整口播文本（`28001007` 自动兜底）与高频追问 |
 | **吃灰收藏救援** | 「免下载把我的抖音收藏夹整理成清单」 | `dy.py rescue`：零视频下载、微秒游标分页、并发提口播要点、支持关键词定向筛选 |
@@ -114,7 +115,9 @@ irm https://raw.githubusercontent.com/PhilRobinluo/douyin-cli-copilot/main/insta
 
 ```bash
 python3 scripts/dy.py doctor --demo
+python3 scripts/dy.py topic-check --demo --anonymize
 python3 scripts/dy.py account --demo --anonymize
+python3 scripts/dy.py account watch-scan --demo --anonymize
 python3 scripts/dy.py radar --demo --anonymize
 python3 scripts/dy.py radar --demo --media-type image-text
 python3 scripts/dy.py autopsy --demo --anonymize

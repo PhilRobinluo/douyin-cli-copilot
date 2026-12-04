@@ -742,17 +742,78 @@ def lookup_author_followers(
     return best
 
 
-def fetch_own_follower_count() -> Optional[int]:
+def fetch_own_follower_count(use_cache: bool = True, ttl_sec: int = 300) -> Optional[int]:
     """Query current authenticated user's public follower count via `user follower-count`."""
+    if use_cache:
+        hit, cached = cache_get("own_follower_count", "self", ttl_sec=ttl_sec)
+        if hit:
+            return cached if isinstance(cached, int) else None
     try:
-        payload = run_cli(["user", "follower-count"], timeout=20)
+        payload = run_cli(["user", "follower-count"], timeout=20, retry_readonly=True)
         data, _ = unwrap_response(payload)
         fc = data.get("follower_count")
         if isinstance(fc, int) and fc >= 0:
+            if use_cache:
+                cache_set("own_follower_count", "self", fc)
             return fc
     except DouyinCLIError:
         return None
     return None
+
+
+def fetch_own_identity(use_cache: bool = True, ttl_sec: int = 300) -> Dict[str, str]:
+    """Query current authenticated user's open_id and nickname via `user profile`."""
+    if use_cache:
+        hit, cached = cache_get("own_identity", "self", ttl_sec=ttl_sec)
+        if hit and isinstance(cached, dict):
+            return {
+                "open_id": str(cached.get("open_id") or ""),
+                "nickname": str(cached.get("nickname") or ""),
+            }
+    try:
+        payload = run_cli(["user", "profile"], timeout=20, retry_readonly=True)
+        data, _ = unwrap_response(payload)
+        uinfo = data.get("UserInfo") if isinstance(data.get("UserInfo"), dict) else data
+        base = uinfo.get("BaseInfo") if isinstance(uinfo.get("BaseInfo"), dict) else uinfo
+        res = {
+            "open_id": str(
+                base.get("OpenUid")
+                or base.get("OpenId")
+                or base.get("open_id")
+                or uinfo.get("OpenUid")
+                or data.get("open_id")
+                or ""
+            ),
+            "nickname": clean_one_line(
+                str(base.get("Nickname") or base.get("nickname") or uinfo.get("Nickname") or data.get("nickname") or ""),
+                60,
+            ),
+        }
+        if use_cache and (res["open_id"] or res["nickname"]):
+            cache_set("own_identity", "self", res)
+        return res
+    except DouyinCLIError:
+        return {"open_id": "", "nickname": ""}
+
+
+def run_cli_cached(
+    namespace: str,
+    args: List[str],
+    ttl_sec: int = 300,
+    use_cache: bool = True,
+    timeout: int = 35,
+    retry_readonly: bool = True,
+) -> Dict[str, Any]:
+    """Run a read-only CLI command with optional short-lived local TTL caching."""
+    cache_key = json.dumps(list(args), ensure_ascii=False)
+    if use_cache and ttl_sec > 0:
+        hit, cached = cache_get(namespace, cache_key, ttl_sec=ttl_sec)
+        if hit and isinstance(cached, dict):
+            return cached
+    payload = run_cli(args, timeout=timeout, retry_readonly=retry_readonly)
+    if use_cache and ttl_sec > 0:
+        cache_set(namespace, cache_key, payload)
+    return payload
 
 
 def _is_allowed_shortlink_url(url: str) -> bool:

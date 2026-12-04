@@ -115,7 +115,7 @@ elif [ -x "$HOME/.local/bin/douyin-open-cli" ]; then
 else
   warn "douyin-open-cli not found in PATH or ~/.local/bin."
   info "Run again with --with-official-cli, or read $INSTALL_DIR/references/install-and-auth.md."
-  info "You can still test all 7 workflows offline right now with --demo."
+  info "You can still test all 9 workflows offline right now with --demo."
 fi
 
 printf "\n%bInstallation complete.%b\n" "$BOLD" "$NC"
@@ -123,6 +123,8 @@ cat <<EOF
 
 Quick preflight & offline demo (zero login required):
   python3 "$INSTALL_DIR/scripts/dy.py" doctor
+  python3 "$INSTALL_DIR/scripts/dy.py" topic-check --demo
+  python3 "$INSTALL_DIR/scripts/dy.py" account --demo
   python3 "$INSTALL_DIR/scripts/dy.py" radar --demo
   python3 "$INSTALL_DIR/scripts/dy.py" autopsy --demo
   python3 "$INSTALL_DIR/scripts/dy.py" rescue --demo

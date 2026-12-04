@@ -23,6 +23,7 @@ from dy_common import (
     DouyinCLIError,
     clean_one_line,
     extract_hashtags_and_terms,
+    fetch_own_identity,
     fetch_video_text,
     format_num,
     format_pct,
@@ -34,6 +35,7 @@ from dy_common import (
     parallel_map,
     print_error_and_exit,
     run_cli,
+    run_cli_cached,
     safe_ratio,
     unwrap_response,
     wrap_untrusted_data,
@@ -66,7 +68,7 @@ def _to_local_dt(ts_sec: int, tz_schedule: List[Tuple[str, float]]) -> dt.dateti
     return utc_dt.astimezone(dt.timezone(dt.timedelta(hours=offset_hours)))
 
 
-def _fetch_history_live(limit: int) -> Tuple[List[Dict[str, Any]], Dict[str, int]]:
+def _fetch_history_live(limit: int, use_cache: bool = True) -> Tuple[List[Dict[str, Any]], Dict[str, int]]:
     """Fetch watch history with millisecond Cursor pagination (~30-day window)."""
     items: List[Dict[str, Any]] = []
     date_map: Dict[str, int] = {}
@@ -81,7 +83,7 @@ def _fetch_history_live(limit: int) -> Tuple[List[Dict[str, Any]], Dict[str, int
         args = ["history", "video", "--count", str(batch)]
         if max_time > 0:
             args.extend(["--max-time", str(max_time)])
-        payload = run_cli(args, retry_readonly=True)
+        payload = run_cli_cached("mirror_history", args, ttl_sec=300, use_cache=use_cache)
         data, _ = unwrap_response(payload)
 
         raw_map = data.get("ItemDateMap") or {}
@@ -115,18 +117,28 @@ def _fetch_history_live(limit: int) -> Tuple[List[Dict[str, Any]], Dict[str, int
     return items[:limit], date_map
 
 
-def _fetch_likes_live(limit: int = 30) -> List[Dict[str, Any]]:
+def _fetch_likes_live(limit: int = 30, use_cache: bool = True) -> List[Dict[str, Any]]:
     try:
-        payload = run_cli(["user", "likes", "--count", str(min(30, max(1, limit)))], retry_readonly=True)
+        payload = run_cli_cached(
+            "mirror_likes",
+            ["user", "likes", "--count", str(min(30, max(1, limit)))],
+            ttl_sec=300,
+            use_cache=use_cache,
+        )
         data, _ = unwrap_response(payload)
         return [normalize_pack_item(x) for x in (data.get("AwemeList") or []) if isinstance(x, dict)]
     except DouyinCLIError:
         return []
 
 
-def _fetch_favorites_live(limit: int = 30) -> List[Dict[str, Any]]:
+def _fetch_favorites_live(limit: int = 30, use_cache: bool = True) -> List[Dict[str, Any]]:
     try:
-        payload = run_cli(["user", "favorites", "--count", str(min(30, max(1, limit)))], retry_readonly=True)
+        payload = run_cli_cached(
+            "mirror_favorites",
+            ["user", "favorites", "--count", str(min(30, max(1, limit)))],
+            ttl_sec=300,
+            use_cache=use_cache,
+        )
         data, _ = unwrap_response(payload)
         raw = data.get("Items") or data.get("AwemeList") or []
         return [normalize_pack_item(x) for x in raw if isinstance(x, dict)]
@@ -134,7 +146,7 @@ def _fetch_favorites_live(limit: int = 30) -> List[Dict[str, Any]]:
         return []
 
 
-def _fetch_following_live(limit: int = 40) -> List[Dict[str, Any]]:
+def _fetch_following_live(limit: int = 40, use_cache: bool = True) -> List[Dict[str, Any]]:
     """Fetch following list using Unix-second Cursor pagination."""
     users: List[Dict[str, Any]] = []
     max_time = 0
@@ -148,7 +160,7 @@ def _fetch_following_live(limit: int = 40) -> List[Dict[str, Any]]:
         if max_time > 0:
             args.extend(["--max-time", str(max_time)])
         try:
-            payload = run_cli(args, retry_readonly=True)
+            payload = run_cli_cached("mirror_following", args, ttl_sec=300, use_cache=use_cache)
             data, _ = unwrap_response(payload)
         except DouyinCLIError:
             break
@@ -210,23 +222,27 @@ def _parse_search_history_entries(raw: Any, limit: int = 20) -> Tuple[List[str],
     return plain_words, encrypted_count
 
 
-def _fetch_search_history_live(days: int = 7, limit: int = 20) -> Tuple[List[str], int]:
+def _fetch_search_history_live(days: int = 7, limit: int = 20, use_cache: bool = True) -> Tuple[List[str], int]:
     end_sec = int(time.time())
-    start_sec = max(1, end_sec - days * 86400)
+    # Quantize window to 5-min boundaries so short TTL cache hits cleanly on back-to-back calls
+    end_bucket = end_sec - (end_sec % 300)
+    start_bucket = max(1, end_bucket - days * 86400)
     try:
-        payload = run_cli(
+        payload = run_cli_cached(
+            "mirror_search_hist",
             [
                 "history",
                 "search",
                 "--start-time",
-                str(start_sec),
+                str(start_bucket),
                 "--end-time",
-                str(end_sec),
+                str(end_bucket),
                 "--count",
                 str(limit),
             ],
+            ttl_sec=300,
+            use_cache=use_cache,
             timeout=20,
-            retry_readonly=True,
         )
         data, _ = unwrap_response(payload)
         raw = data.get("user_history_words") or data.get("words") or data.get("list") or []
@@ -235,9 +251,15 @@ def _fetch_search_history_live(days: int = 7, limit: int = 20) -> Tuple[List[str
         return [], 0
 
 
-def _fetch_live_history_live(limit: int = 10) -> List[Dict[str, Any]]:
+def _fetch_live_history_live(limit: int = 10, use_cache: bool = True) -> List[Dict[str, Any]]:
     try:
-        payload = run_cli(["history", "live", "--count", str(min(20, max(1, limit))), "--cursor", "0"], timeout=20, retry_readonly=True)
+        payload = run_cli_cached(
+            "mirror_live_hist",
+            ["history", "live", "--count", str(min(20, max(1, limit))), "--cursor", "0"],
+            ttl_sec=300,
+            use_cache=use_cache,
+            timeout=20,
+        )
         data, _ = unwrap_response(payload)
         raw = data.get("list") or data.get("records") or data.get("rooms") or data.get("watch_records") or []
         out: List[Dict[str, Any]] = []
@@ -255,9 +277,15 @@ def _fetch_live_history_live(limit: int = 10) -> List[Dict[str, Any]]:
         return []
 
 
-def _fetch_mutuals_live(limit: int = 20) -> Dict[str, Any]:
+def _fetch_mutuals_live(limit: int = 20, use_cache: bool = True) -> Dict[str, Any]:
     try:
-        payload = run_cli(["user", "mutuals", "--count", str(limit), "--offset", "0"], timeout=20, retry_readonly=True)
+        payload = run_cli_cached(
+            "mirror_mutuals",
+            ["user", "mutuals", "--count", str(limit), "--offset", "0"],
+            ttl_sec=300,
+            use_cache=use_cache,
+            timeout=20,
+        )
         data, _ = unwrap_response(payload)
         raw_list = data.get("list") or []
         total = int(data.get("total") or len(raw_list))
@@ -293,6 +321,7 @@ def _build_mirror(
     mutuals: Dict[str, Any],
     tz_schedule: List[Tuple[str, float]],
     anonymizer: Anonymizer,
+    own_identity: Optional[Dict[str, str]] = None,
 ) -> Dict[str, Any]:
     liked_ids = {x["video_id"] for x in likes if x["video_id"]}
     fav_ids = {x["video_id"] for x in favorites if x["video_id"]}
@@ -367,8 +396,13 @@ def _build_mirror(
                 }
             )
 
+    own_nick = str((own_identity or {}).get("nickname") or "").strip()
+    own_oid = str((own_identity or {}).get("open_id") or "").strip()
+
     watched_not_followed = []
     for aname, (cnt, aoid) in sorted(watch_author_counts.items(), key=lambda kv: (-kv[1][0], kv[0])):
+        if (own_nick and aname == own_nick) or (own_oid and aoid and aoid == own_oid):
+            continue
         if aname not in followed_nicks and (not aoid or aoid not in followed_oids):
             watched_not_followed.append({"nickname": anonymizer.author(aname), "watched_count": cnt})
 
@@ -550,16 +584,22 @@ def run_mirror_digest(args: argparse.Namespace) -> Dict[str, Any]:
         raw_mut = demo_data.get("mutuals") or {}
         vis = [u["nickname"] for u in (raw_mut.get("list") or []) if isinstance(u, dict) and u.get("nickname")]
         mutuals = {"total": int(raw_mut.get("total") or len(vis)), "visible_count": len(vis), "visible_sample": vis}
+        demo_prof = demo_data.get("my_profile") or {}
+        own_identity = {
+            "open_id": str(demo_prof.get("OpenId") or ""),
+            "nickname": str(demo_prof.get("Nickname") or ""),
+        }
     else:
         need_mirror = args.mode in ("mirror", "both")
         with ThreadPoolExecutor(max_workers=4) as pool:
-            f_hist = pool.submit(_fetch_history_live, args.history_limit)
-            f_fav = pool.submit(_fetch_favorites_live, 30)
-            f_likes = pool.submit(_fetch_likes_live, 30) if need_mirror else None
-            f_follow = pool.submit(_fetch_following_live, 40) if need_mirror else None
-            f_search = pool.submit(_fetch_search_history_live, 7, 20)
-            f_live = pool.submit(_fetch_live_history_live, 10) if need_mirror else None
-            f_mut = pool.submit(_fetch_mutuals_live, 20) if need_mirror else None
+            f_hist = pool.submit(_fetch_history_live, args.history_limit, use_cache)
+            f_fav = pool.submit(_fetch_favorites_live, 30, use_cache)
+            f_likes = pool.submit(_fetch_likes_live, 30, use_cache) if need_mirror else None
+            f_follow = pool.submit(_fetch_following_live, 40, use_cache) if need_mirror else None
+            f_search = pool.submit(_fetch_search_history_live, 7, 20, use_cache)
+            f_live = pool.submit(_fetch_live_history_live, 10, use_cache) if need_mirror else None
+            f_mut = pool.submit(_fetch_mutuals_live, 20, use_cache) if need_mirror else None
+            f_self = pool.submit(fetch_own_identity, use_cache, 300) if need_mirror else None
 
             history, date_map = f_hist.result()
             favorites = f_fav.result()
@@ -568,6 +608,7 @@ def run_mirror_digest(args: argparse.Namespace) -> Dict[str, Any]:
             plain_search_words, encrypted_search_count = f_search.result()
             live_history = f_live.result() if f_live else []
             mutuals = f_mut.result() if f_mut else {"total": 0, "visible_count": 0, "visible_sample": []}
+            own_identity = f_self.result() if f_self else {"open_id": "", "nickname": ""}
 
     mirror = (
         _build_mirror(
@@ -582,6 +623,7 @@ def run_mirror_digest(args: argparse.Namespace) -> Dict[str, Any]:
             mutuals,
             tz_schedule,
             anonymizer,
+            own_identity=own_identity,
         )
         if args.mode in ("mirror", "both")
         else None
@@ -662,12 +704,14 @@ def render_markdown(rep: Dict[str, Any]) -> str:
 
         mut = m.get("mutuals") or {}
         if mut.get("total", 0) > 0:
-            vis_str = "、".join(mut.get("visible_sample") or []) or "（其余为未授权同应用的隐私占位）"
             lines.append("")
             lines.append(
                 f"### 互关同行池（`user mutuals`）：总计 {mut['total']} 人，已授权可见 {mut['visible_count']} 人"
             )
-            lines.append(f"- 可见样本：{vis_str}")
+            if mut.get("visible_sample"):
+                lines.append(f"- 可见样本：{'、'.join(mut['visible_sample'])}")
+            else:
+                lines.append(f"- 暂无已授权同应用的可见互关样本（其余 {mut['total']} 人为抖音隐私占位）。")
 
         lines.append("")
         lines.append(f"### 幽灵关注诊断（抽样关注中近况 0 互动：{m['ghost_following_count']} 人）")

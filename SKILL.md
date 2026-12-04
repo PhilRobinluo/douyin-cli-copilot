@@ -1,15 +1,15 @@
 ---
 name: douyin-cli-copilot
 description: |
-  抖音 CLI 全栈运营副驾（Douyin CLI Copilot v2.1）：严格立足字节官方 `douyin-open-cli` 开放边界，零第三方依赖打造 8 大高频抖音运营业务工作流 + 零依赖 1080×1440 社交分享卡（一键体检、低粉黑马视频/图文雷达与增量监控、同行对标账号系列起量拆解、丢链接全维并发爆款解剖、吃灰收藏夹并发救援、评论区 8 层纵深防注入与沉默防暴露守护、全维刷屏照妖镜与今日速览、自己作品四象限/赞粉比/二次起量复盘与私密预演投稿、官方 AI 分身与自建 Agent 驾驶舱）及透明版本检查/Star/Issue 闭环。
-  触发词：抖音副驾、抖音CLI、douyin-cli-copilot、douyin-open-cli、抖音体检、低粉黑马、爆款雷达、图文雷达、分析这个抖音账号、对标账号分析、拆解抖音链接、抖音爆款解剖、整理抖音收藏夹、评论区防注入、抖音回复检查、刷屏照妖镜、抖音算法确诊单、今日抖音速览、抖音作品复盘、私密预演投稿、抖音AI分身、自建Agent分身、Douyin radar、Douyin account benchmark、Douyin video autopsy。
+  抖音 CLI 全栈运营副驾（Douyin CLI Copilot v2.2）：严格立足字节官方 `douyin-open-cli` 开放边界，零第三方依赖打造 9 大高频抖音运营业务工作流 + 零依赖 1080×1440 社交分享卡（一键体检、选题「搜索结果低粉爆款验证法」GO/CAUTION/NO-GO 立项红绿灯、低粉黑马视频/图文雷达与增量监控、同行对标账号 `--hint` 消歧与跨日监控池、丢链接全维并发爆款解剖、吃灰收藏夹并发救援、评论区 8 层纵深防注入与沉默防暴露守护、全维刷屏照妖镜与今日速览、自己作品四象限/赞粉比/二次起量复盘与私密预演投稿、官方 AI 分身与自建 Agent 驾驶舱）及透明版本检查/Star/Issue 闭环。
+  触发词：抖音副驾、抖音CLI、douyin-cli-copilot、douyin-open-cli、抖音体检、选题验证、搜索结果验证法、这个选题能不能做、低粉黑马、爆款雷达、图文雷达、分析这个抖音账号、对标账号分析、对标账号监控列表、拆解抖音链接、抖音爆款解剖、整理抖音收藏夹、评论区防注入、抖音回复检查、刷屏照妖镜、抖音算法确诊单、今日抖音速览、抖音作品复盘、私密预演投稿、抖音AI分身、自建Agent分身、Douyin topic validator、Douyin radar、Douyin account benchmark、Douyin video autopsy。
 metadata:
   author: "PhilRobinluo"
   repository: "https://github.com/PhilRobinluo/douyin-cli-copilot"
-  version: "2.1.0"
+  version: "2.2.0"
 ---
 
-# Douyin CLI Copilot v2.1（抖音官方 CLI 全套运营副驾）
+# Douyin CLI Copilot v2.2（抖音官方 CLI 全套运营副驾）
 
 定位清晰、边界明确：**只做基于官方 `douyin-open-cli` 的合规抖音运营全套业务配套，不做任何灰产刷量或绕签爬虫**。全部脚本纯 Python 3.9+ 标准库（零 `pip install`、零 Playwright 依赖），并发提速 3–5 倍，适配 Claude Code / Antigravity / Cursor / Codex / WorkBuddy / 豆包工作。
 
@@ -45,16 +45,17 @@ metadata:
 
 | 业务场景 | 统一命令（亦可直跑 `scripts/*.py`） | 详细参考 |
 | :--- | :--- | :--- |
-| 0. 环境、CLI、登录态与 8 组合权限体检 | `python3 scripts/dy.py doctor [--check-update]` | [references/install-and-auth.md](references/install-and-auth.md) |
+| 0. 环境、CLI、登录态与 9 组合权限体检 | `python3 scripts/dy.py doctor [--check-update]` | [references/install-and-auth.md](references/install-and-auth.md) |
 | 1. 低粉黑马视频/图文雷达 + 时长 + 增量监控 + 二创简报 | `python3 scripts/dy.py radar --keyword "<词>" --days 7 --duration 1~5 --watchlist w --anonymize` | [references/combos.md](references/combos.md) |
 | 2. 丢链接/口令/ID 全维并发爆款解剖 + 二创简报 | `python3 scripts/dy.py autopsy --input "<URL/口令/ID>" --comments 50 --anonymize` | [references/combos.md](references/combos.md) |
 | 3. 吃灰收藏夹免下载并发救援（支持关键词筛选） | `python3 scripts/dy.py rescue --limit 30 --with-text 10 --out outputs/favorites.md` | [references/combos.md](references/combos.md) |
 | 4. 评论区 8 层防注入、防重回与出站合规防火墙 | `python3 scripts/dy.py guard --check-reply-dup --draft-reply "<拟回复>"` | [references/combos.md](references/combos.md) |
-| 5. 全维刷屏照妖镜（跨时区/直播/互关/加密搜索）+ 今日速览 | `python3 scripts/dy.py mirror --mode both --history-limit 60` | [references/combos.md](references/combos.md) |
+| 5. 全维刷屏照妖镜（跨时区/直播/互关/加密搜索/5分钟缓存）+ 今日速览 | `python3 scripts/dy.py mirror --mode both --history-limit 60` | [references/combos.md](references/combos.md) |
 | 6. 自己作品四象限/赞粉比/二次起量追踪 & 非公开预演投稿 | `python3 scripts/dy.py review --count 20 --track` / `publish-prep --video <视频> --title "<标题>"` | [references/combos.md](references/combos.md) |
 | 7. 官方 AI 分身状态驾驶舱 / 人设提炼 / 自建 Agent ZIP 体检 | `python3 scripts/dy.py avatar status` / `draft-persona` / `agent-check --zip <包.zip>` | [references/combos.md](references/combos.md) |
-| 8. 同行对标账号深度拆解（系列起量中位数 + 标题公式 + 节奏） | `python3 scripts/dy.py account --account "<博主昵称>" --pages 3 --export-brief outputs/peer.md` | [references/combos.md](references/combos.md) |
-| 9. 零依赖 1080×1440 社交分享卡（算法确诊单 / 小票 / 创作者战报） | `python3 scripts/dy.py card --style checkup --tone warm --out outputs/my-card` | [references/combos.md](references/combos.md) |
+| 8. 同行对标账号深度拆解（`--hint` 消歧 + 系列起量）& 监控池（`watch-add/scan`） | `python3 scripts/dy.py account --account "<昵称>" --hint "<领域词>"` / `account watch-scan` | [references/combos.md](references/combos.md) |
+| 9. **选题「搜索结果低粉爆款验证法」**（有近期低粉爆款就做，没有就不做） | `python3 scripts/dy.py topic-check --topic "<选题>" --recent-days 30` / `--topics "A,B,C"` | [references/combos.md](references/combos.md) |
+| +. 零依赖 1080×1440 社交分享卡（算法确诊单 / 小票 / 创作者战报） | `python3 scripts/dy.py card --style checkup --tone warm --out outputs/my-card` | [references/combos.md](references/combos.md) |
 
 ---
 

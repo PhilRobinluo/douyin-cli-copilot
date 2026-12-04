@@ -29,13 +29,14 @@ from dy_common import (
     print_error_and_exit,
     quote_for_shell,
     run_cli,
+    run_cli_cached,
     safe_ratio,
     state_dir,
     unwrap_response,
 )
 
 
-def _fetch_own_works_live(count: int) -> List[Dict[str, Any]]:
+def _fetch_own_works_live(count: int, use_cache: bool = True) -> List[Dict[str, Any]]:
     """Fetch own published works using millisecond Cursor pagination."""
     items: List[Dict[str, Any]] = []
     seen = set()
@@ -49,7 +50,7 @@ def _fetch_own_works_live(count: int) -> List[Dict[str, Any]]:
         args = ["video", "list", "--count", str(batch)]
         if max_time > 0:
             args.extend(["--max-time", str(max_time)])
-        payload = run_cli(args)
+        payload = run_cli_cached("review_own_works", args, ttl_sec=300, use_cache=use_cache)
         data, _ = unwrap_response(payload)
         raw_list = data.get("AwemeList") or []
         if not isinstance(raw_list, list) or not raw_list:
@@ -145,9 +146,10 @@ def run_review(args: argparse.Namespace) -> Dict[str, Any]:
         prof = demo.get("my_profile") or {}
         own_followers: Optional[int] = int(prof["FollowerCount"]) if isinstance(prof.get("FollowerCount"), int) else None
     else:
+        use_cache = not getattr(args, "no_cache", False) and not getattr(args, "track", False)
         with ThreadPoolExecutor(max_workers=2) as pool:
-            f_works = pool.submit(_fetch_own_works_live, args.count)
-            f_fans = pool.submit(fetch_own_follower_count)
+            f_works = pool.submit(_fetch_own_works_live, args.count, use_cache)
+            f_fans = pool.submit(fetch_own_follower_count, use_cache, 300)
             works = f_works.result()
             own_followers = f_fans.result()
 
@@ -545,6 +547,7 @@ def main() -> None:
     p_rev = sub.add_parser("review", help="Classify your published works into 4 engagement quadrants + follower ratio")
     p_rev.add_argument("--count", type=int, default=20, help="Number of recent works to review (default: 20)")
     p_rev.add_argument("--track", action="store_true", help="Record snapshot & compute per-work velocity delta since last run")
+    p_rev.add_argument("--no-cache", action="store_true", help="Bypass 5-minute local TTL cache (always bypassed with --track)")
     p_rev.add_argument("--csv", default="", help="Optional CSV export path")
     p_rev.add_argument("--json", action="store_true", help="Output raw JSON")
     p_rev.add_argument("--demo", action="store_true", help="Run with offline synthetic demo data")

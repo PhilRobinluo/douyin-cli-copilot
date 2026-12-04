@@ -1,5 +1,17 @@
 # Changelog
 
+## [2.2.0] - 2026-12-04
+
+### Added
+- **Combo 9 `scripts/topic_validator.py` (`dy.py topic-check`) — 选题「搜索结果低粉爆款验证法」**: Pre-production Go/No-Go gatekeeper for Douyin creators. Validates single topics (`--topic`) or runs batch multi-topic PK tournaments (`--topics "A,B,C"`), combining official search buckets with exact `create_time` recency filtering (`--recent-days 30`), parallel follower lookup (`--max-followers 50000`), and 3-tier traffic-light verdicts (`GO` / `CAUTION` / `NO-GO`), distinguishing proven low-follower breakouts from big-account-only hits and pulling top-2 winning transcripts only when `GO`/`CAUTION`.
+- **Peer Account Watchlist & Cross-Day Delta Monitor (`dy.py account watch-add|watch-list|watch-remove|watch-scan`)**: Maintain a persistent peer benchmark pool in user state dir (never dirties the git repo) and scan all watched creators in one command for `[NEW]` recent works and `[SURGING +Δ赞]` rising hits.
+- **Same-Name Disambiguation `--hint` + High-Like Secondary Pass (`account_radar.py`)**: Add `--hint "<niche keywords>"` to rank same-name creator profiles by bio overlap, boost valid sample count 3–5× via automatic secondary `sort_type=1` pass, and restrict title-hook matching strictly to title text.
+
+### Fixed & Optimized from Live Real-Account Dogfooding
+- **`mirror_digest.py`**: Automatically excludes the authenticated user's own account (`fetch_own_identity`) from `watched_not_followed_sample`; cleans up empty `user mutuals` visible-sample wording; adds 5-minute read-only TTL cache (`--no-cache` to bypass), dropping repeat runs from ~37s to <0.3s.
+- **`works_review.py`**: Adds 5-minute read-only TTL cache (`--no-cache` to bypass; automatically bypassed on `--track` for fresh velocity snapshots).
+- **`doctor.py` / `install.sh` / `install.ps1` / `references/combos.md`**: Updated workflow counts and readiness matrix to all 9 workflows.
+
 ## [2.1.0] - 2026-12-04
 
 ### Added

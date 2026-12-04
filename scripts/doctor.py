@@ -56,8 +56,13 @@ COMBO_SCOPE_MATRIX: List[Tuple[str, str, List[str]]] = [
         ["aweme_ai.avatar.openapi_profile", "aweme_ai.avatar.openapi_biz", "aweme_ai.avatar.manage"],
     ),
     (
-        "组合 8 · 同行对标账号拆解 (account_radar)",
+        "组合 8 · 同行对标账号拆解 & 监控池 (account_radar)",
         "scripts/account_radar.py",
+        ["aweme.discover.search_v3", "aweme.dy.search_v3", "user.video.engagement.records"],
+    ),
+    (
+        "组合 9 · 选题搜索低粉爆款验证 (topic_validator)",
+        "scripts/topic_validator.py",
         ["aweme.discover.search_v3", "aweme.dy.search_v3", "user.video.engagement.records"],
     ),
 ]
@@ -222,7 +227,7 @@ def run_doctor(args: argparse.Namespace) -> Dict[str, Any]:
                     f"检测到缺失 scope（{len(missing_scopes)} 项）：若目标工作流受影响，按 references/install-and-auth.md 补充授权。"
                 )
             else:
-                next_steps.append("官方 CLI 与授权状态健康，全部 7 大工作流可直接运行。")
+                next_steps.append("官方 CLI 与授权状态健康，全部 9 大工作流可直接运行。")
         except DouyinCLIError as exc:
             auth_info["credential_status"] = "error"
             auth_info["error"] = sanitize_text(str(exc))
@@ -275,7 +280,7 @@ def render_markdown(rep: Dict[str, Any]) -> str:
     if rep.get("update"):
         lines.append(f"- **官方 CLI 更新检测**：{rep['update'].get('summary', '-')}")
 
-    lines.extend(["", "## 二、8 大工作流可用性矩阵", "", "| 工作流 | 脚本 | 状态 | 说明 |", "| :--- | :--- | :--- | :--- |"])
+    lines.extend(["", "## 二、9 大工作流可用性矩阵", "", "| 工作流 | 脚本 | 状态 | 说明 |", "| :--- | :--- | :--- | :--- |"])
     for row in rep["combos"]:
         lines.append(f"| {row['combo']} | `{row['script']}` | `{row['status']}` | {row['note']} |")
 

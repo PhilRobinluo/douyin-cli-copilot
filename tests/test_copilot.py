@@ -27,6 +27,7 @@ import dy_common
 import favorites_rescue
 import feedback_loop
 import mirror_digest
+import topic_validator
 import video_autopsy
 import viral_radar
 import works_review
@@ -113,9 +114,9 @@ class TestDyCommon(unittest.TestCase):
 
 
 class TestSecurityAndWorkflows(unittest.TestCase):
-    def test_doctor_demo_lists_all_8_combos(self) -> None:
+    def test_doctor_demo_lists_all_9_combos(self) -> None:
         rep = doctor.run_doctor(argparse.Namespace(demo=True, check_update=False, json=True))
-        self.assertEqual(len(rep["combos"]), 8)
+        self.assertEqual(len(rep["combos"]), 9)
         self.assertTrue(all(c["status"] == "READY" for c in rep["combos"]))
 
     def test_comment_guard_defense_in_depth(self) -> None:
@@ -418,11 +419,102 @@ class TestSecurityAndWorkflows(unittest.TestCase):
         upd = feedback_loop.cmd_check_update(argparse.Namespace(demo=True, force=False, disable=False, json=True))
         self.assertEqual(upd["status"], "up_to_date")
 
+    def test_peer_watchlist_and_hint_disambiguation(self) -> None:
+        # Hint must prefer bio-matching same-name candidate over larger unrelated account
+        cands = [
+            {"nickname": "同名达人", "follower_count": 1350000, "signature": "去山巅看风景"},
+            {"nickname": "同名达人", "follower_count": 69000, "signature": "独立开发者 AI 开源工具"},
+        ]
+        picked = account_radar._pick_target_candidate(cands, "同名达人", hint="AI 开源")
+        self.assertEqual(picked["follower_count"], 69000)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            old_state = os.environ.get("DOUYIN_COPILOT_STATE_DIR")
+            os.environ["DOUYIN_COPILOT_STATE_DIR"] = tmp
+            try:
+                add_res = account_radar.run_watch_add(
+                    argparse.Namespace(account="花叔", hint="AI 开源", category="AI产品", note="开源项目", json=True)
+                )
+                self.assertEqual(add_res["total_watched"], 1)
+                list_res = account_radar.run_watch_list(argparse.Namespace(json=True))
+                self.assertEqual(list_res["accounts"][0]["hint"], "AI 开源")
+
+                scan_demo = account_radar.run_watch_scan(
+                    argparse.Namespace(days=7, pages=2, export_brief="", no_cache=True, anonymize=True, json=True, demo=True)
+                )
+                self.assertEqual(scan_demo["mode"], "demo")
+                self.assertGreaterEqual(scan_demo["alerts_count"], 1)
+                tags = [a["tag"] for a in scan_demo["alerts"]]
+                self.assertTrue(any(t == "NEW" for t in tags))
+                self.assertTrue(any(t.startswith("SURGING") for t in tags))
+
+                rem_res = account_radar.run_watch_remove(argparse.Namespace(account="花叔", json=True))
+                self.assertTrue(rem_res["removed"])
+                self.assertEqual(rem_res["total_watched"], 0)
+            finally:
+                if old_state is None:
+                    os.environ.pop("DOUYIN_COPILOT_STATE_DIR", None)
+                else:
+                    os.environ["DOUYIN_COPILOT_STATE_DIR"] = old_state
+
+    def test_topic_validator_go_caution_nogo_gate(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            brief = Path(tmp) / "topic-gate.md"
+            rep = topic_validator.run_topic_validator(
+                argparse.Namespace(
+                    topic="",
+                    topics="AI工作流,个人知识库,量子玄学算命",
+                    recent_days=30,
+                    max_followers=50000,
+                    min_likes=500,
+                    min_ratio=0.3,
+                    media_type="video",
+                    count=15,
+                    fast=False,
+                    export_brief=str(brief),
+                    no_cache=True,
+                    anonymize=True,
+                    json=True,
+                    demo=True,
+                )
+            )
+            by_topic = {r["topic"]: r["verdict"] for r in rep["results"]}
+            self.assertEqual(by_topic["AI工作流"], "GO")
+            self.assertEqual(by_topic["个人知识库"], "CAUTION")
+            self.assertEqual(by_topic["量子玄学算命"], "NO-GO")
+            self.assertEqual(rep["summary"]["recommended_first"], "AI工作流")
+            self.assertTrue(brief.is_file())
+
+    def test_mirror_excludes_own_account_from_unfollowed(self) -> None:
+        fake_hist = [
+            {"video_id": "1", "desc": "我的视频", "author_name": "罗老师玩赚AI", "author_open_id": "self_oid_1", "is_digged": False, "is_collected": False},
+            {"video_id": "2", "desc": "他人视频", "author_name": "外部博主", "author_open_id": "other_oid_2", "is_digged": False, "is_collected": False},
+        ]
+        m = mirror_digest._build_mirror(
+            history=fake_hist,
+            date_map={},
+            likes=[],
+            favorites=[],
+            following=[],
+            plain_search_words=[],
+            encrypted_search_count=0,
+            live_history=[],
+            mutuals={"total": 5, "visible_count": 0, "visible_sample": []},
+            tz_schedule=[],
+            anonymizer=dy_common.Anonymizer(enabled=False),
+            own_identity={"open_id": "self_oid_1", "nickname": "罗老师玩赚AI"},
+        )
+        unfollowed_names = [x["nickname"] for x in m["watched_not_followed_sample"]]
+        self.assertNotIn("罗老师玩赚AI", unfollowed_names)
+        self.assertIn("外部博主", unfollowed_names)
+
     def test_unified_dy_dispatcher_end_to_end(self) -> None:
         dy_script = str(SCRIPTS_DIR / "dy.py")
         commands = [
             ["doctor", "--demo"],
+            ["topic-check", "--demo"],
             ["account", "--demo"],
+            ["account", "watch-scan", "--demo"],
             ["radar", "--demo"],
             ["radar", "--demo", "--media-type", "image-text"],
             ["autopsy", "--demo"],

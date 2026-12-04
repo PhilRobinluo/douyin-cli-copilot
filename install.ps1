@@ -82,13 +82,15 @@ if ($cliCmd) {
 } else {
     Write-Warn "douyin-open-cli not found in PATH or %LOCALAPPDATA%\douyin-open-cli\bin."
     Write-Info "Re-run with -WithOfficialCli or read $InstallDir\references\install-and-auth.md."
-    Write-Info "You can still try all 7 workflows offline right now with --demo."
+    Write-Info "You can still try all 9 workflows offline right now with --demo."
 }
 
 Write-Host ""
 Write-Host "Installation complete." -ForegroundColor White
 Write-Host "Quick preflight & offline demo:"
 Write-Host "  python `"$InstallDir\scripts\dy.py`" doctor"
+Write-Host "  python `"$InstallDir\scripts\dy.py`" topic-check --demo"
+Write-Host "  python `"$InstallDir\scripts\dy.py`" account --demo"
 Write-Host "  python `"$InstallDir\scripts\dy.py`" radar --demo"
 Write-Host "  python `"$InstallDir\scripts\dy.py`" autopsy --demo"
 Write-Host "  python `"$InstallDir\scripts\dy.py`" rescue --demo"

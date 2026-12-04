@@ -30,7 +30,7 @@
   <!-- Top Pill Badge -->
   <rect x="52" y="34" width="424" height="30" rx="15" fill="#0F172A" stroke="#22D3EE" stroke-opacity="0.55" stroke-width="1.2"/>
   <circle cx="72" cy="49" r="4.5" fill="#22D3EE"/>
-  <text x="86" y="54" fill="#A5F3FC" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif" font-size="13" font-weight="600" letter-spacing="0.4">OFFICIAL DOUYIN-OPEN-CLI AGENT COPILOT · v2.1</text>
+  <text x="86" y="54" fill="#A5F3FC" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', sans-serif" font-size="13" font-weight="600" letter-spacing="0.4">OFFICIAL DOUYIN-OPEN-CLI AGENT COPILOT · v2.2</text>
 
   <!-- Right Pills -->
   <rect x="854" y="34" width="140" height="30" rx="15" fill="#1E293B" stroke="#334155" stroke-width="1"/>

@@ -1,4 +1,4 @@
-# 7 大核心功能组合详表（Combos Reference v2.0）
+# 9 大核心功能组合详表（Combos Reference v2.2）
 
 所有脚本位于 `scripts/`，纯 Python 3.9+ 标准库实现，零 `pip install`，均可通过统一入口 `python3 scripts/dy.py <子命令>` 或直接执行对应脚本调用，全面支持 `--demo`（离线体验）与 `--json`（结构化编排）。独立只读查询默认启用 3–4 线程并发与 15 分钟本地 TTL 缓存（可用 `--no-cache` 绕过）。
 
@@ -122,17 +122,40 @@ python3 scripts/dy.py avatar agent-check --zip ./dist/my-agent.zip --biz-id form
 
 ---
 
-## 组合 8：同行对标账号深度运营拆解（`scripts/account_radar.py` / `dy.py account`）
+## 组合 8：同行对标账号深度运营拆解 & 监控池（`scripts/account_radar.py` / `dy.py account`）
 
 - **严格官方边界**：纯官方 CLI 链路（`search users` + `search all` + 批量 `video get`），零爬虫绕签；显式声明口径为「公开高赞搜索样本中位数」，并拒绝主页链接/`sec_uid` 误用。
-- **核心算法**：
-  1. `OpenUserId` 多数票聚焦主号，存在多个同名号时自动输出 `profile_candidates` 与告警；
+- **核心能力**：
+  1. **`--hint <领域词>` 消歧 + 高赞二次补页**：解决热门重名大号干扰，`OpenUserId` 聚类 + 领域词加权锁定目标创作者，有效样本量提升 3–5 倍；
   2. **系列 vs 非系列起量对比**：自动识别 `【系列】` 与高频 `#标签`，分别算点赞/收藏中位数与相对倍率；
-  3. 头部 10 条标题句式公式分类 + 发布间隔中位数 + 一键导出反抄袭对标蓝图（`--export-brief`）。
+  3. **持久对标监控池（`watch-add` / `watch-list` / `watch-remove` / `watch-scan`）**：配置与快照安全存于 `~/.local/state/douyin-cli-copilot/`（不污染 Git 仓），每日一键扫描全部对标账号的 `[NEW]` 上新与 `[SURGING +Δ赞]` 二次起量异动。
 
 ```bash
 python3 scripts/dy.py account --demo --anonymize
-python3 scripts/dy.py account --account "<博主准确昵称>" --pages 3 --export-brief outputs/peer-brief.md
+python3 scripts/dy.py account --account "<博主准确昵称>" --hint "AI 开源" --pages 3 --export-brief outputs/peer-brief.md
+
+# 维护对标账号监控列表 & 每日跨日增量巡检
+python3 scripts/dy.py account watch-add --account "<博主昵称>" --hint "AI 开源" --category "AI工具"
+python3 scripts/dy.py account watch-list
+python3 scripts/dy.py account watch-scan --days 7 --export-brief outputs/peer-daily.md
+```
+
+---
+
+## 组合 9：选题「搜索结果低粉爆款验证法」（`scripts/topic_validator.py` / `dy.py topic-check`）
+
+- **立项核心逻辑**：开拍前先去抖音搜索结果里查同主题近期有没有**低粉爆款视频**——**有近期低粉爆款就做（`GO`），连 1 条都没有就不做（`NO-GO`）**，仅大号跑出或苗头偏薄则亮黄灯（`CAUTION`），省下 4 小时盲拍沉没成本。
+- **支持单题深验与多题批量 PK**：自动结合官方时间桶与 `video get` 精确 `create_time` 过滤近 N 天（默认 30 天）、并发核验作者粉丝数、区分「低粉黑马 / 早期高藏苗头 / 仅大号高赞」，且 `NO-GO` 零浪费快速止损、`GO` 自动抓取头部低粉样本口播切角。
+
+```bash
+# 离线体验 3 选题红绿灯 PK（GO / CAUTION / NO-GO）
+python3 scripts/dy.py topic-check --demo --anonymize
+
+# 单选题开拍前验证（近 30 天、粉丝 <= 5 万、点赞 >= 500）
+python3 scripts/dy.py topic-check --topic "Claude写代码" --recent-days 30 --max-followers 50000 --min-likes 500
+
+# 3 个候选选题批量 PK，直接选出今天先拍哪一条
+python3 scripts/dy.py topic-check --topics "Claude写代码,AI做PPT,本地数字人" --recent-days 30 --export-brief outputs/topic-go-nogo.md
 ```
 
 ---
