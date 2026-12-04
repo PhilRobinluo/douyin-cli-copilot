@@ -145,6 +145,7 @@ def run_guard(args: argparse.Namespace) -> Dict[str, Any]:
         comments = list(data.get("comments") or [])[: args.limit]
         demo_replies = {}
 
+    draft_audit = audit_outbound_reply(args.draft_reply) if args.draft_reply else None
     audited: List[Dict[str, Any]] = []
     dup_checks_done = 0
 
@@ -191,11 +192,14 @@ def run_guard(args: argparse.Namespace) -> Dict[str, Any]:
 
         preview_cmd = ""
         if status == "SAFE" and cid:
-            sample_reply = args.draft_reply or "谢谢反馈，已收到你的建议。"
-            preview_cmd = (
-                f"douyin-open-cli comment reply --video-id {shlex.quote(video_id)} "
-                f"--comment-id {shlex.quote(cid)} --text {shlex.quote(sample_reply)} --dry-run"
-            )
+            if draft_audit is not None and not draft_audit["passed"]:
+                preview_cmd = "# [BLOCKED] 拟发送草稿未通过合规防火墙，已禁止生成发送命令"
+            else:
+                sample_reply = args.draft_reply or "谢谢反馈，已收到你的建议。"
+                preview_cmd = (
+                    f"douyin-open-cli comment reply --video-id {shlex.quote(video_id)} "
+                    f"--comment-id {shlex.quote(cid)} --text {shlex.quote(sample_reply)} --dry-run"
+                )
 
         audited.append(
             {
@@ -209,7 +213,6 @@ def run_guard(args: argparse.Namespace) -> Dict[str, Any]:
             }
         )
 
-    draft_audit = audit_outbound_reply(args.draft_reply) if args.draft_reply else None
     summary = {
         "total": len(audited),
         "safe": sum(1 for x in audited if x["status"] == "SAFE"),

@@ -141,6 +141,8 @@ def _extract_pain_points(comments: List[Dict[str, Any]], anonymizer: Anonymizer,
         text = clean_one_line(str(c.get("text") or ""), 120)
         if not text:
             continue
+        if anonymizer.enabled:
+            text = re.sub(r"@[^\s@:：，。！？、]+", "@某用户", text)
         diggs = int(c.get("digg_count") or 0)
         is_q = 1 if QUESTION_PATTERNS.search(text) else 0
         user = c.get("user") if isinstance(c.get("user"), dict) else {}
@@ -152,12 +154,17 @@ def _extract_pain_points(comments: List[Dict[str, Any]], anonymizer: Anonymizer,
                     "text": text,
                     "digg_count": diggs,
                     "is_question": bool(is_q),
-                    "user": anonymizer.commenter(str(user.get("nickname") or "匿名读者")),
+                    "_raw_user": str(user.get("nickname") or "匿名读者"),
                 },
             )
         )
     scored.sort(key=lambda x: (-x[0], -x[1]))
-    return [item[2] for item in scored[:top_k]]
+    results: List[Dict[str, Any]] = []
+    for _, _, item in scored[:top_k]:
+        raw_u = item.pop("_raw_user")
+        item["user"] = anonymizer.commenter(raw_u)
+        results.append(item)
+    return results
 
 
 def _classify_item(followers: Optional[int], like_fan_ratio: Optional[float], collect_like_ratio: float, diggs: int) -> str:
@@ -258,7 +265,7 @@ def run_radar(args: argparse.Namespace) -> Dict[str, Any]:
                 "comment_count": comment,
                 "collect_count": collect,
                 "share_count": share,
-                "like_fan_ratio": round(like_fan_ratio, 2) if like_fan_ratio is not None else None,
+                "like_fan_ratio": round(like_fan_ratio, 4) if like_fan_ratio is not None else None,
                 "collect_like_ratio": round(collect_like_ratio, 3),
                 "share_like_ratio": round(share_like_ratio, 3),
                 "tag": tag,
@@ -330,7 +337,12 @@ def render_markdown(report: Dict[str, Any]) -> str:
     lines.append("| :--- | :--- | :--- | ---: | ---: | ---: | ---: | ---: | :--- | :--- |")
     for idx, r in enumerate(report["rankings"], 1):
         fan_str = format_num(r["followers"]) if r["followers"] is not None else "未查到"
-        lfr_str = f"{r['like_fan_ratio']:.2f}x" if r["like_fan_ratio"] is not None else "-"
+        if r["like_fan_ratio"] is None:
+            lfr_str = "-"
+        elif 0 < r["like_fan_ratio"] < 0.01:
+            lfr_str = "<0.01x"
+        else:
+            lfr_str = f"{r['like_fan_ratio']:.2f}x"
         clr_str = format_pct(r["collect_like_ratio"])
         title_safe = r["title"].replace("|", "/")
         author_safe = r["author"].replace("|", "/")

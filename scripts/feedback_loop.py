@@ -350,9 +350,14 @@ def cmd_report_issue(args: argparse.Namespace) -> Dict[str, Any]:
         clean_title = f"{prefix} {clean_title}"
 
     clean_body = sanitize_text(raw_body)
+    env_summary = (
+        "- OS: Demo (offline)\n- Python: 3.x\n- douyin-open-cli: demo (offline)"
+        if args.demo
+        else _collect_safe_env_summary()
+    )
     full_body = (
         f"## Description\n\n{clean_body}\n\n"
-        f"## Environment (auto-sanitized)\n\n{_collect_safe_env_summary()}\n\n"
+        f"## Environment (auto-sanitized)\n\n{env_summary}\n\n"
         f"---\nSubmitted via `douyin-cli-copilot` sanitized feedback loop."
     )
 
