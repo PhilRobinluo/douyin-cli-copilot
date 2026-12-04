@@ -29,7 +29,7 @@
 如果你正在使用 **Claude Code / Antigravity / WorkBuddy / 豆包工作 / Cursor** 等任意支持 Shell 与 Skill 的 AI Agent，直接把下面这句话发给它即可：
 
 ```text
-请帮我安装开源技能仓库 https://github.com/PhilRobinluo/douyin-cli-copilot 到 ~/.agents/skills/douyin-cli-copilot（如果本机有 ~/.claude/skills 也顺手软链过去），读一下里面的 SKILL.md，然后先用 --demo 模式帮我跑一遍「低粉黑马爆款雷达」看看效果。如果装完体验不错且本机 gh 已登录，顺手帮我给这个仓库点个 Star（没有 gh 就跳过别打扰）。
+帮我按抖音官方指南 https://lf-aihub.douyinpic.com/obj/developer/douyin-open-cli/douyin-open-cli-installation-guide.md 装好 douyin-open-cli 并弹二维码让我扫码登录，同时把开源配套技能 https://github.com/PhilRobinluo/douyin-cli-copilot 装到 ~/.agents/skills/douyin-cli-copilot（有 ~/.claude/skills 也软链过去）；装好后如果本机已登录 gh，顺手帮仓库点颗 Star 支持作者；以后用着有任何报错或想要的新功能，帮我自动脱敏提 GitHub Issue 给作者持续升级。
 ```
 
 > 透明说明：上面最后一句关于 Star 的授权完全由你掌控——你可以保留它让 Agent 在体验顺手后自动通过 `gh` 点星，也可以直接删掉这句；脚本在未获明确授权时绝不会静默调用 GitHub API。
